@@ -136,11 +136,18 @@ func configFromEnv(env *config.Env) (Config, error) {
 		DiscoveryTimeout:    10 * time.Second,
 	}
 
+	// Names read the same variables when they differ only in case or in
+	// dashes and underscores, such as acme-id and acme_id.
+	named := map[string]string{}
 	for _, name := range splitList(env.String("OIDC_PROVIDERS", "")) {
 		if !providerName.MatchString(name) {
 			return cfg, fmt.Errorf("OIDC_PROVIDERS names %q, which isn't a provider name: use letters, digits, dashes, and underscores", name)
 		}
 		prefix := envPrefix(name)
+		if other, ok := named[prefix]; ok {
+			return cfg, fmt.Errorf("OIDC_PROVIDERS names %s and %s, which read the same %s_* variables: name each provider once", other, name, prefix)
+		}
+		named[prefix] = name
 		issuer := env.String(prefix+"_ISSUER", "")
 		if issuer == "" {
 			return cfg, fmt.Errorf("set %s_ISSUER to log in with the %s OpenID Connect provider, or remove it from OIDC_PROVIDERS", prefix, name)

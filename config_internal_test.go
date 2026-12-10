@@ -57,6 +57,15 @@ func TestAProviderWithoutAnIssuerStopsTheApplication(t *testing.T) {
 	}
 }
 
+func TestProviderNamesThatReadTheSameVariablesStopTheApplication(t *testing.T) {
+	for _, names := range []string{"acme-id, acme_id", "acme, ACME", "acme, acme"} {
+		_, err := configFromEnv(config.NewEnv(map[string]string{"OIDC_PROVIDERS": names, "ACME_ID_ISSUER": "https://id.example.com", "ACME_ISSUER": "https://id.example.com"}))
+		if err == nil || !strings.Contains(err.Error(), "read the same") {
+			t.Errorf("%s: the error is %v", names, err)
+		}
+	}
+}
+
 func TestInvalidSettingsStopTheApplication(t *testing.T) {
 	for name, test := range map[string]struct {
 		name     social.Provider
