@@ -249,7 +249,18 @@ func Destroy(r *web.Request) *web.Response {
 }
 ```
 
-`oidc.LogoutWith` takes a `ReturnTo`, a `State`, an explicit `IDTokenHint` and extra `Params`. A provider without an end session endpoint sends the browser straight to `ReturnTo`, or `/`. Inertia visits get a `409` with `X-Inertia-Location`, so the browser leaves with a full page load.
+The post-logout URI must be registered with the client. `oidc.Logout` also sends a random `state`, kept in the session even after `auth.Logout` empties it (by `oidc.TrackSessions`, in the web group). Check it where the provider sends the browser back; it's good for one check, so a replayed redirect fails:
+
+```go
+route.Get("/goodbye", func(r *web.Request) *web.Response {
+	if !oidc.ValidLogoutState(r, "acme") {
+		return web.Abort(403)
+	}
+	// ...
+})
+```
+
+`oidc.LogoutWith` takes a `ReturnTo`, a `State` of your own, an explicit `IDTokenHint` (such as an ID token you stored, for a logout outside the login's session) and extra `Params`. A provider without an end session endpoint sends the browser straight to `ReturnTo` with the `state`, or to `/`. Inertia visits get a `409` with `X-Inertia-Location`, so the browser leaves with a full page load.
 
 To revoke a refresh token at the provider, such as when the user logs out:
 

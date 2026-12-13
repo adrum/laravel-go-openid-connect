@@ -1,6 +1,7 @@
 package oidc_test
 
 import (
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -54,7 +55,7 @@ func TestLogoutUsesTheConfiguredPostLogoutRedirectURI(t *testing.T) {
 	if got := query.Get("post_logout_redirect_uri"); got != "http://example.com/bye" {
 		t.Fatalf("post_logout_redirect_uri is %q", got)
 	}
-	if query.Has("id_token_hint") || query.Has("state") {
+	if query.Has("id_token_hint") || query.Get("state") == "" {
 		t.Fatalf("a logout without a login sent %v", query)
 	}
 }
@@ -75,8 +76,46 @@ func TestLogoutWithoutAnEndSessionEndpointReturnsStraightAway(t *testing.T) {
 	provider.ChangeDiscovery(func(d map[string]any) { delete(d, "end_session_endpoint") })
 	app := newApp(t, provider, nil)
 
-	app.WithoutRedirects().Get("/logout/acme?return_to=/goodbye").AssertRedirect("http://example.com/goodbye")
+	app.WithoutRedirects().Get("/logout/acme?return_to=/goodbye&state=s1").AssertRedirect("http://example.com/goodbye?state=s1")
 	app.WithoutRedirects().Get("/logout/acme").AssertRedirect("http://example.com/")
+}
+
+func TestTheLogoutStateIsCheckedOnceWhenTheProviderSendsTheBrowserBack(t *testing.T) {
+	provider := oidctest.New(t)
+	app := newApp(t, provider, nil)
+	app.login().AssertOK()
+	browser := app.WithoutRedirects()
+
+	// The route logs the user out of the application after oidc.Logout,
+	// which empties the session, yet the state survives.
+	location := browser.Get("/logout/acme?return_to=/goodbye/acme").AssertFound().Header.Get("Location")
+	state := endSession(t, provider, location).Get("state")
+	if state == "" {
+		t.Fatal("the logout sent no state")
+	}
+	noRedirects := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := noRedirects.Get(location)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	back, err := url.Parse(res.Header.Get("Location"))
+	if err != nil || back.Query().Get("state") != state {
+		t.Fatalf("the provider sent the browser back to %s", back)
+	}
+
+	browser.Get("/goodbye/acme?state=forged").AssertForbidden()
+	// A failed check uses the state up too.
+	browser.Get(back.RequestURI()).AssertForbidden()
+
+	location = browser.Get("/logout/acme?return_to=/goodbye/acme").Header.Get("Location")
+	back, _ = url.Parse(location)
+	returnTo, _ := url.Parse(back.Query().Get("post_logout_redirect_uri"))
+	query := returnTo.Query()
+	query.Set("state", back.Query().Get("state"))
+	returnTo.RawQuery = query.Encode()
+	browser.Get(returnTo.RequestURI()).AssertOK()
+	browser.Get(returnTo.RequestURI()).AssertForbidden()
 }
 
 func TestInertiaLogoutsLeaveWithAFullPageLoad(t *testing.T) {

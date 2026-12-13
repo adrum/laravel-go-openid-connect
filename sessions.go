@@ -36,7 +36,9 @@ type sessionLogin struct {
 // After each request whose session logged in with a provider, it remembers
 // the session's ID under the login's sid and sub, again whenever the ID
 // changes (as auth.Login changes it) and every half session lifetime, since
-// the cache forgets it after a lifetime. With cookie sessions, which a
+// the cache forgets it after a lifetime. It also keeps the state of a
+// [Logout] in the session after the handler logs the user out of the
+// application. With cookie sessions, which a
 // back-channel logout can't destroy, it instead ends a session whose login a
 // back-channel logout has ended, before the request's handler runs.
 type TrackSessions struct{}
@@ -47,6 +49,18 @@ func (TrackSessions) Handle(r *web.Request, next web.Next) *web.Response {
 		return next(r)
 	}
 	s := r.Session()
+
+	// A logout's state outlives the application's logout in the same
+	// request, which empties the session.
+	kept := &logoutStates{states: map[social.Provider]string{}}
+	r = r.WithContext(context.WithValue(r.Context(), logoutStatesKey{}, kept))
+	defer func() {
+		kept.mu.Lock()
+		defer kept.mu.Unlock()
+		for provider, state := range kept.states {
+			s.Put(logoutStateKey(provider), state)
+		}
+	}()
 	server := From(r).sessions.get() != nil
 
 	if login, ok := s.Value[sessionLogin](loginKey); ok && !server {

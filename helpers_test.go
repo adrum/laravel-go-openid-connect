@@ -57,6 +57,7 @@ func (e *events) failWith(err error) {
 //	GET /social/{provider}/redirect, /social/{provider}/callback   social login
 //	GET /me   the session's user, or 401
 //	GET /logout/{provider}   oidc.Logout, then the session ends
+//	GET /goodbye/{provider}   200 when oidc.ValidLogoutState, or 403
 //	GET /bare/{provider}/redirect, /bare/{provider}/callback   a stateless
 //	    login without PKCE or a session
 func newApp(t *testing.T, provider *oidctest.Provider, configure func(cfg *oidc.Config), with ...laraveltest.Option) *app {
@@ -157,6 +158,13 @@ func newApp(t *testing.T, provider *oidctest.Provider, configure func(cfg *oidc.
 				}
 
 				return web.Text(user)
+			})
+			route.Get("/goodbye/{provider}", func(r *web.Request) *web.Response {
+				if !oidc.ValidLogoutState(r, social.Provider(r.PathValue("provider"))) {
+					return web.Abort(403)
+				}
+
+				return web.Text("Goodbye.")
 			})
 			route.Get("/logout/{provider}", func(r *web.Request) *web.Response {
 				query := r.URL.Query()

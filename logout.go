@@ -3,9 +3,12 @@ package oidc
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"encoding/json/v2"
 	"maps"
 	"net/url"
+	"sync"
 
 	"go.laravel.com/auth/social"
 	"go.laravel.com/date"
@@ -26,7 +29,9 @@ type LogoutOptions struct {
 	// token of the session's login with the provider, if any. Without one, a
 	// provider may ask the user to confirm and ignore ReturnTo.
 	IDTokenHint string
-	// State is passed back to the ReturnTo URL.
+	// State is passed back to the ReturnTo URL. When empty and the request
+	// has a session, a random one is made. Either way, it's kept in the
+	// session for [ValidLogoutState] to check once.
 	State string
 	// Params adds query parameters to the end session URL, such as
 	// logout_hint or ui_locales.
@@ -36,8 +41,9 @@ type LogoutOptions struct {
 // Logout sends the browser to the provider's end session endpoint
 // (OpenID Connect RP-Initiated Logout), or straight to the post logout
 // redirect URI, or /, when the provider has none. It sends the session's ID
-// token as id_token_hint, so build the response before logging the user out
-// of the application, which empties the session:
+// token as id_token_hint, and a state for [ValidLogoutState] to check where
+// the provider sends the browser back. Build the response before logging
+// the user out of the application, which empties the session:
 //
 //	func Destroy(r *web.Request) *web.Response {
 //		res := oidc.Logout(r, "acme")
@@ -72,15 +78,32 @@ func LogoutWith(r *web.Request, provider social.Provider, options LogoutOptions)
 		returnTo = urls.To(r, returnTo)
 	}
 	hint := options.IDTokenHint
+	state := options.State
 	if r.HasSession() {
 		if login, ok := r.Session().Value[sessionLogin](loginKey); ok && login.Provider == provider {
 			hint = cmp.Or(hint, login.IDToken)
 			r.Session().Forget(loginKey)
 		}
+		state = cmp.Or(state, rand.Text())
+		keepLogoutState(r, provider, state)
 	}
 
 	if metadata.EndSessionEndpoint == "" {
-		return inertia.Location(cmp.Or(returnTo, urls.To(r, "/")))
+		if returnTo == "" {
+			return inertia.Location(urls.To(r, "/"))
+		}
+		// The provider can't pass the state back, so it goes straight there.
+		back, err := url.Parse(returnTo)
+		if err != nil {
+			return web.Fail(err)
+		}
+		if state != "" {
+			query := back.Query()
+			query.Set("state", state)
+			back.RawQuery = query.Encode()
+		}
+
+		return inertia.Location(back.String())
 	}
 	end, err := url.Parse(metadata.EndSessionEndpoint)
 	if err != nil {
@@ -92,7 +115,7 @@ func LogoutWith(r *web.Request, provider social.Provider, options LogoutOptions)
 		"client_id":                issuer.config.ClientID,
 		"id_token_hint":            hint,
 		"post_logout_redirect_uri": returnTo,
-		"state":                    options.State,
+		"state":                    state,
 	} {
 		if value != "" {
 			query.Set(name, value)
@@ -151,6 +174,50 @@ func Refresh(ctx context.Context, provider social.Provider, refreshToken string)
 	}
 
 	return &Refreshed{Token: issued.token(date.Now(ctx)), IDToken: issued.IDToken, Response: issued.raw}, nil
+}
+
+// logoutStateKey is the session key of the state of a logout at provider.
+func logoutStateKey(provider social.Provider) string {
+	return "_oidc.logout_state." + string(provider)
+}
+
+// logoutStates are the states [LogoutWith] kept during a request, which
+// [TrackSessions] keeps in the session again after the handler, since
+// logging the user out of the application empties it.
+type logoutStates struct {
+	mu     sync.Mutex
+	states map[social.Provider]string
+}
+
+type logoutStatesKey struct{}
+
+func keepLogoutState(r *web.Request, provider social.Provider, state string) {
+	r.Session().Put(logoutStateKey(provider), state)
+	if kept, ok := r.Value(logoutStatesKey{}).(*logoutStates); ok {
+		kept.mu.Lock()
+		defer kept.mu.Unlock()
+		kept.states[provider] = state
+	}
+}
+
+// ValidLogoutState reports whether the request, to the post logout redirect
+// URI, carries the state of the session's last [Logout] at provider. The
+// state is good for one check, so a replayed redirect fails:
+//
+//	route.Get("/goodbye", func(r *web.Request) *web.Response {
+//		if !oidc.ValidLogoutState(r, "acme") {
+//			return web.Abort(403)
+//		}
+//		...
+//	})
+func ValidLogoutState(r *web.Request, provider social.Provider) bool {
+	if !r.HasSession() {
+		return false
+	}
+	expected, _ := r.Session().Pull[string](logoutStateKey(provider))
+	returned := r.URL.Query().Get("state")
+
+	return expected != "" && subtle.ConstantTimeCompare([]byte(expected), []byte(returned)) == 1
 }
 
 // Revoke revokes an access or refresh token at the provider's revocation
