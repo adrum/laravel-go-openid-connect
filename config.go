@@ -103,9 +103,11 @@ type ProviderConfig struct {
 	// RequireEmail refuses a login without an email address with
 	// [ErrNoEmail]. {PROVIDER}_REQUIRE_EMAIL=true sets it.
 	RequireEmail bool
-	// SkipUserInfo leaves out the user info endpoint, so the profile holds
-	// only the ID token's claims. {PROVIDER}_USER_INFO=false sets it.
-	SkipUserInfo bool
+	// UserInfo is when the user info endpoint's claims are merged into the
+	// profile: by default only when the ID token has no email address.
+	// {PROVIDER}_USER_INFO sets it: true for the default, always, or false
+	// for never.
+	UserInfo UserInfoMode
 	// PostLogoutRedirectURI is where the provider sends the browser after
 	// [Logout], unless the logout names another place. A path resolves
 	// against APP_URL, and the URL must be registered with the provider.
@@ -155,6 +157,35 @@ type ProviderConfig struct {
 	// social.Redirect and social.User don't know it and Register doesn't
 	// discover it at startup. {PROVIDER}_SOCIAL_PROVIDER=false sets it.
 	SkipSocialProvider bool
+}
+
+// UserInfoMode is when a login consults the user info endpoint.
+type UserInfoMode int
+
+const (
+	// UserInfoWithoutEmail consults it when the ID token has no email
+	// address, so the claims of an ID token that has one are all verified.
+	UserInfoWithoutEmail UserInfoMode = iota
+	// UserInfoAlways consults it on every login, for claims the provider
+	// only puts there.
+	UserInfoAlways
+	// UserInfoNever doesn't consult it, so the profile holds only the ID
+	// token's claims.
+	UserInfoNever
+)
+
+func parseUserInfoMode(value string) (UserInfoMode, error) {
+	if strings.EqualFold(value, "always") {
+		return UserInfoAlways, nil
+	}
+	switch strings.ToLower(value) {
+	case "true", "1", "on", "yes":
+		return UserInfoWithoutEmail, nil
+	case "false", "0", "off", "no":
+		return UserInfoNever, nil
+	}
+
+	return 0, errors.New("isn't true, false, or always")
 }
 
 // scopes returns the scopes every login asks for: Scopes, or the defaults,
@@ -211,7 +242,7 @@ func configFromEnv(env *config.Env) (Config, error) {
 			ClientSecret:          env.String(prefix+"_CLIENT_SECRET", ""),
 			RedirectURI:           env.String(prefix+"_REDIRECT_URI", ""),
 			Scopes:                splitList(env.String(prefix+"_SCOPES", "")),
-			SkipUserInfo:          !env.Bool(prefix+"_USER_INFO", true),
+			UserInfo:              env.Value(prefix+"_USER_INFO", UserInfoWithoutEmail, parseUserInfoMode),
 			EmailClaims:           splitList(env.String(prefix+"_EMAIL_CLAIMS", "")),
 			RequireEmail:          env.Bool(prefix+"_REQUIRE_EMAIL", false),
 			PostLogoutRedirectURI: env.String(prefix+"_POST_LOGOUT_REDIRECT_URI", ""),

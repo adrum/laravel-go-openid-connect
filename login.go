@@ -174,7 +174,8 @@ type CallbackOptions struct {
 //
 //   - ID is the user's sub, and Provider the provider's name.
 //   - Name, Nickname (preferred_username), and Avatar (picture) come from
-//     the ID token's claims, updated with the user info endpoint's when its
+//     the ID token's claims, updated with the user info endpoint's when the
+//     ID token has no email address (see [ProviderConfig.UserInfo]) and its
 //     sub matches.
 //   - Email is the first of [ProviderConfig.EmailClaims] that holds one,
 //     email unless set.
@@ -246,7 +247,7 @@ func CallbackWith(r *web.Request, provider social.Provider, options CallbackOpti
 	}
 
 	all := maps.Clone(claims)
-	if !issuer.config.SkipUserInfo && metadata.UserInfoEndpoint != "" {
+	if issuer.config.consultsUserInfo(claims) && metadata.UserInfoEndpoint != "" {
 		info, err := issuer.userInfo(r, metadata, issued.AccessToken, validator)
 		if err != nil {
 			return nil, err
@@ -528,6 +529,20 @@ func mergeUserInfo(claims, info map[string]any) {
 			claims[name] = value
 		}
 	}
+}
+
+// consultsUserInfo reports whether a login whose ID token has claims
+// consults the user info endpoint.
+func (p ProviderConfig) consultsUserInfo(claims map[string]any) bool {
+	switch p.UserInfo {
+	case UserInfoAlways:
+		return true
+	case UserInfoNever:
+		return false
+	}
+	email, _ := p.email(claims)
+
+	return email == ""
 }
 
 // ErrNoEmail is the HTTP 403 error [User] returns when

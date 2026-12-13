@@ -43,7 +43,7 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 	acme := cfg.Providers["acme-id"]
 	if acme.BaseURL != "https://id.example.com" || acme.Issuer != "https://issuer.example.com" || acme.ClientID != "acme-client" || acme.ClientSecret != "acme-secret" ||
 		acme.RedirectURI != "/login/acme" || acme.PostLogoutRedirectURI != "/goodbye" || acme.TokenAuthMethod != "client_secret_post" ||
-		acme.SkipUserInfo || acme.SkipSocialProvider {
+		acme.UserInfo != UserInfoWithoutEmail || acme.SkipSocialProvider {
 		t.Fatalf("acme-id is %+v", acme)
 	}
 	if got := acme.scopes(); !slices.Equal(got, []string{"openid", "roles", "groups"}) {
@@ -53,7 +53,7 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 		t.Fatalf("okta's scopes are %v", got)
 	}
 	// Before BASE_URL, ISSUER was where discovery began.
-	if okta := cfg.Providers["okta"]; okta.BaseURL != "https://example.okta.com" || okta.Issuer != "" || !okta.SkipUserInfo || !okta.SkipSocialProvider {
+	if okta := cfg.Providers["okta"]; okta.BaseURL != "https://example.okta.com" || okta.Issuer != "" || okta.UserInfo != UserInfoNever || !okta.SkipSocialProvider {
 		t.Fatalf("okta is %+v", okta)
 	}
 	if acme.ClockSkew != 2500*time.Millisecond || acme.CacheTTL != 10*time.Minute {
@@ -94,6 +94,17 @@ func TestAProviderWithoutABaseURLStopsTheApplication(t *testing.T) {
 	_, err = configFromEnv(config.NewEnv(map[string]string{"OIDC_PROVIDERS": "ac/me"}))
 	if err == nil || !strings.Contains(err.Error(), "isn't a provider name") {
 		t.Fatalf("the error is %v", err)
+	}
+}
+
+func TestUserInfoModesParse(t *testing.T) {
+	for value, want := range map[string]UserInfoMode{"true": UserInfoWithoutEmail, "ALWAYS": UserInfoAlways, "off": UserInfoNever} {
+		if got, err := parseUserInfoMode(value); err != nil || got != want {
+			t.Errorf("%s is %v, %v", value, got, err)
+		}
+	}
+	if _, err := parseUserInfoMode("sometimes"); err == nil {
+		t.Error("sometimes parsed")
 	}
 }
 

@@ -36,7 +36,7 @@ func TestLoggingInReturnsTheVerifiedProfile(t *testing.T) {
 		claims["name"] = "Taylor O."
 		claims["iss"] = "https://evil.example.com"
 	})
-	app := newApp(t, provider, nil)
+	app := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_USER_INFO": "always"}))
 
 	res := app.login().AssertOK().
 		AssertJSONPath("id", "user-42").
@@ -308,7 +308,7 @@ func TestTheNameFallsBackToGivenAndFamilyNames(t *testing.T) {
 func TestUserInfoForAnotherUserIsRefused(t *testing.T) {
 	provider := oidctest.New(t)
 	provider.ChangeUserInfo(func(c map[string]any) { c["sub"] = "someone-else" })
-	app := newApp(t, provider, nil)
+	app := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_USER_INFO": "always"}))
 
 	assertProviderError(t, app.login(), "the user info is for another user")
 }
@@ -316,7 +316,7 @@ func TestUserInfoForAnotherUserIsRefused(t *testing.T) {
 func TestUserInfoWithoutASubIsRefused(t *testing.T) {
 	provider := oidctest.New(t)
 	provider.ChangeUserInfo(func(c map[string]any) { delete(c, "sub") })
-	app := newApp(t, provider, nil)
+	app := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_USER_INFO": "always"}))
 
 	assertProviderError(t, app.login(), "the user info has no sub")
 }
@@ -325,15 +325,32 @@ func TestSignedUserInfoIsVerified(t *testing.T) {
 	provider := oidctest.New(t, oidctest.WithAlgorithm("ES256"))
 	provider.SignUserInfo(true)
 	provider.ChangeUserInfo(func(c map[string]any) { c["department"] = "engineering" })
-	app := newApp(t, provider, nil)
+	app := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_USER_INFO": "always"}))
 	app.login().AssertOK().AssertJSONPath("raw.department", "engineering")
 
 	provider.ChangeUserInfo(func(c map[string]any) { c["aud"] = "other" })
 	assertProviderError(t, app.login(), "the user info isn't meant for this application")
 }
 
+func TestUserInfoIsConsultedWhenTheIDTokenHasNoEmail(t *testing.T) {
+	provider := oidctest.New(t)
+	provider.ChangeUserInfo(func(c map[string]any) { c["department"] = "engineering" })
+	app := newApp(t, provider, nil)
+	app.login().AssertOK().AssertJSONMissingPath("raw.department")
+	if n := provider.Requests("/userinfo"); n != 0 {
+		t.Fatalf("the user info endpoint had %d requests", n)
+	}
+
+	provider.ChangeIDTokens(func(c map[string]any) { delete(c, "email") })
+	app.login().AssertOK().
+		AssertJSONPath("email", "taylor@example.com").
+		AssertJSONPath("raw.department", "engineering").
+		AssertJSONMissingPath("claims.email")
+}
+
 func TestUserInfoCanBeLeftOut(t *testing.T) {
 	provider := oidctest.New(t)
+	provider.ChangeIDTokens(func(c map[string]any) { delete(c, "email") })
 	provider.ChangeUserInfo(func(c map[string]any) { c["department"] = "engineering" })
 	app := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_USER_INFO": "false"}))
 

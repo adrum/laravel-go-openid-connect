@@ -6,7 +6,7 @@ An OpenID Connect client (relying party) for [Laravel for Go](https://go.laravel
 - The authorization code flow with `state`, PKCE (`S256`) and a `nonce`, all kept in the session
 - ID tokens verified against the provider's JWKS: RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512 and EdDSA, checked against an allow list rather than chosen by the token, with keys fetched again when the provider rotates them
 - ID token checks: `iss`, `aud`, `azp`, `exp`, `iat`, `nbf` (with leeway), `nonce`, `at_hash`, and `auth_time` when you ask for a `max_age`
-- User info claims merged into the profile when their `sub` matches the ID token's, signed (`application/jwt`) or not
+- User info claims merged into the profile when the ID token has no email and their `sub` matches the ID token's, signed (`application/jwt`) or not
 - RP-initiated logout through the provider's end session endpoint, with the login's ID token as `id_token_hint`
 - Back-channel logout with signed logout tokens, checked for replays, that ends the matching local sessions
 - Token revocation (RFC 7009)
@@ -53,7 +53,7 @@ ACME_CLIENT_SECRET=
 | `{PROVIDER}_SCOPES` | `openid email profile` | Replaces the defaults, separated by whitespace or commas. `openid` is always sent. |
 | `{PROVIDER}_EMAIL_CLAIMS` | `email` | The claims the email address is read from, the first that has one winning |
 | `{PROVIDER}_REQUIRE_EMAIL` | `false` | Refuse a login without an email address with `oidc.ErrNoEmail` (HTTP 403) |
-| `{PROVIDER}_USER_INFO` | `true` | Merge the user info endpoint's claims into the profile |
+| `{PROVIDER}_USER_INFO` | `true` | Merge the user info endpoint's claims into the profile when the ID token has no email address; `always` to merge them on every login, `false` never |
 | `{PROVIDER}_POST_LOGOUT_REDIRECT_URI` | none | Where the provider sends users after logout |
 | `{PROVIDER}_TOKEN_AUTH_METHOD` | what the provider advertises, preferring basic | `client_secret_basic` or `client_secret_post` |
 | `{PROVIDER}_JWT_ALGORITHM` | what discovery advertises, else `RS256` | Pins the algorithms ID tokens and logout tokens may be signed with, such as `RS256` or `RS256,ES256` |
@@ -105,7 +105,7 @@ Both routes need the web middleware group, since the login's `state`, PKCE verif
 - `ID`: the user's `sub`
 - `Name`, `Nickname` (`preferred_username`) and `Avatar` (`picture`)
 - `Email`, from the first of `{PROVIDER}_EMAIL_CLAIMS` that has one, and empty when the provider didn't grant one. `EmailVerified` is true only when it came from the `email` claim and the provider sends `email_verified: true`.
-- `Raw`: the ID token's claims together with the user info claims, such as `sid` or a custom `roles` claim. The user info endpoint never replaces the ID token's own claims (`iss`, `sub`, `aud`, `exp`, `nonce`, `sid` and so on).
+- `Raw`: the ID token's claims, such as `sid` or a custom `roles` claim, together with the user info claims when it was consulted. The user info endpoint never replaces the ID token's own claims (`iss`, `sub`, `aud`, `exp`, `nonce`, `sid` and so on).
 - `Token`: the access and refresh tokens
 
 Look users up by `Provider` and `ID`, and link existing accounts only through `profile.VerifiedEmail()`.
