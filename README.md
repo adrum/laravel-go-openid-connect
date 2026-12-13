@@ -60,6 +60,7 @@ ACME_CLIENT_SECRET=
 | `{PROVIDER}_VERIFY_JWT` | `true` | Verify ID token signatures. Turn off only for a provider that can't serve its keys; every claim is still checked, and back-channel logout tokens are always verified. |
 | `{PROVIDER}_JWT_ALGORITHM` | what discovery advertises, else `RS256` | Pins the algorithms ID tokens and logout tokens may be signed with, such as `RS256` or `RS256,ES256` |
 | `{PROVIDER}_JWT_PUBLIC_KEY` | none | A PEM public key or certificate that verifies tokens instead of the provider's JWKS. `\n` may be written out. `{PROVIDER}_PUBLIC_KEY` also works. |
+| `{PROVIDER}_LOGOUT_TOKEN_REPLAY_TTL` | until the token's `exp`, plus the clock skew | Seconds a back-channel logout token's `jti` is remembered; `0` turns the replay check off |
 | `{PROVIDER}_CLOCK_SKEW` | `OIDC_LEEWAY` | Seconds the provider's clock may drift from yours, for `exp`, `nbf`, `iat` and `auth_time` |
 | `{PROVIDER}_CACHE_TTL` | `3600` | Seconds the discovery document and the keys are kept |
 | `{PROVIDER}_HTTP_TIMEOUT`, `{PROVIDER}_HTTP_CONNECT_TIMEOUT` | `10`, `5` | Seconds a request to the provider, and its connection, may take |
@@ -81,7 +82,7 @@ oidc.New(func(cfg *oidc.Config) {
 })
 ```
 
-`Config` also holds how soon an unknown key may fetch the keys again (30 seconds), how old a logout token may be (ten minutes), and the session store back-channel logout destroys sessions in. For mutual TLS, a private CA or other transport needs, set an `*http.Client` as `ProviderConfig.HTTPClient`, or `Config.HTTPClient` for every provider; it replaces the timeouts and proxy.
+`Config` also holds how soon an unknown key may fetch the keys again (30 seconds), and the session store back-channel logout destroys sessions in. For mutual TLS, a private CA or other transport needs, set an `*http.Client` as `ProviderConfig.HTTPClient`, or `Config.HTTPClient` for every provider; it replaces the timeouts and proxy.
 
 ## Usage
 
@@ -196,7 +197,7 @@ err := oidc.Revoke(r, "acme", user.RefreshToken, "refresh_token")
 
 The package registers `POST /auth/{provider}/backchannel-logout`, without sessions or CSRF tokens. Register `https://your-app.test/auth/acme/backchannel-logout` with the provider as the client's back-channel logout URI, and turn on its session requirement so logout tokens carry a `sid`.
 
-A logout token is refused with a `400` unless it's signed by the provider, is for this client, was issued in the last ten minutes, carries the back-channel logout event, names a `sub` or a `sid`, has no `nonce`, and its `jti` hasn't been used. Each `jti` is remembered in the cache, so use a shared store such as Redis or the database when you run more than one process.
+A logout token is refused with a `400` unless it's signed by the provider (always, even with `{PROVIDER}_VERIFY_JWT=false`), is for this client, has an `iat` and an `exp` that hasn't passed, carries the back-channel logout event, names a `sub` or a `sid`, has no `nonce`, and its `jti` hasn't been used. Each `jti` is remembered in the cache until the token expires, plus the clock skew and a minute, or for `{PROVIDER}_LOGOUT_TOKEN_REPLAY_TTL` seconds; use a shared store such as Redis or the database when you run more than one process. Set it to `0` to check replays yourself.
 
 The package then ends the local sessions that logged in with that `sid`, or all the user's sessions when the token names only a `sub`. It finds them through the `oidc.TrackSessions` middleware, which it adds to the web group: after each request of a session that logged in through `oidc.User`, it remembers the session's ID in the cache under the login's `sid` and `sub`, and again when the ID changes, as `auth.Login` changes it.
 

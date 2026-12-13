@@ -73,8 +73,10 @@ func (i *Issuers) backchannelLogout(r *web.Request) *web.Response {
 	if err != nil {
 		r.Report(fmt.Errorf("oidc: the %s back-channel logout failed: %w", name, err))
 		// The provider may send the token again.
-		if err := cache.Forget(r, replayKey); err != nil {
-			r.Report(err)
+		if replayKey != "" {
+			if err := cache.Forget(r, replayKey); err != nil {
+				r.Report(err)
+			}
 		}
 
 		return refuse("The logout failed.")
@@ -91,7 +93,7 @@ func refuse(description string) *web.Response {
 
 // verifyLogoutToken checks a logout token as Back-Channel Logout 2.6
 // requires, and returns the logout it asks for with the cache key that
-// remembers its jti.
+// remembers its jti, or "" when replays aren't checked.
 func (i *Issuer) verifyLogoutToken(ctx context.Context, token string) (*BackchannelLogout, string, error) {
 	if token == "" {
 		return nil, "", errors.New("is missing")
@@ -115,14 +117,9 @@ func (i *Issuer) verifyLogoutToken(ctx context.Context, token string) (*Backchan
 	}
 
 	claims, now, leeway := verified.claims, date.Now(ctx), i.config.ClockSkew
-	check := claimsCheck{issuer: i.expectedIssuer(metadata), validator: i.config.IssuerValidator, clientID: i.config.ClientID, now: now, leeway: leeway}
+	check := claimsCheck{issuer: i.expectedIssuer(metadata), validator: i.config.IssuerValidator, clientID: i.config.ClientID, now: now, leeway: leeway, requireExp: true}
 	if err := check.check(claims); err != nil {
 		return nil, "", err
-	}
-	// The jti is remembered only so long, so an older token could be
-	// replayed once it's forgotten.
-	if issuedAt, _ := numericDate(claims, "iat"); issuedAt.Add(i.pkg.LogoutTokenMaxAge + leeway).Before(now) {
-		return nil, "", errors.New("is too old")
 	}
 	events, _ := claims["events"].(map[string]any)
 	if _, ok := events[logoutEvent].(map[string]any); !ok {
@@ -140,8 +137,14 @@ func (i *Issuer) verifyLogoutToken(ctx context.Context, token string) (*Backchan
 		return nil, "", errors.New("has no jti")
 	}
 
+	// The jti is claimed last, once the token is known genuine, so a forged
+	// token can't use up a real one's.
+	ttl := i.replayTTL(claims, now)
+	if ttl < 0 {
+		return logout, "", nil
+	}
 	key := "oidc:jti:" + string(i.name) + ":" + digest(jti)
-	first, err := cache.Add(ctx, key, true, i.pkg.LogoutTokenMaxAge+2*leeway)
+	first, err := cache.Add(ctx, key, true, ttl)
 	if err != nil {
 		return nil, "", fmt.Errorf("couldn't be checked for replays: %v", err)
 	}
@@ -150,6 +153,19 @@ func (i *Issuer) verifyLogoutToken(ctx context.Context, token string) (*Backchan
 	}
 
 	return logout, key, nil
+}
+
+// replayTTL is how long a logout token's jti is remembered:
+// [ProviderConfig.LogoutTokenReplayTTL], or else until the token expires,
+// plus the clock skew and a minute, after which it's refused on its own. It's
+// negative when the application checks replays itself.
+func (i *Issuer) replayTTL(claims map[string]any, now time.Time) time.Duration {
+	if i.config.LogoutTokenReplayTTL != 0 {
+		return i.config.LogoutTokenReplayTTL
+	}
+	expires, _ := numericDate(claims, "exp")
+
+	return max(time.Minute, expires.Sub(now)+i.config.ClockSkew+time.Minute)
 }
 
 // digest shortens a value the provider chose into a cache key.

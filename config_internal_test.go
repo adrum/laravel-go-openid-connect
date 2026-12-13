@@ -34,6 +34,7 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 		"OKTA_ISSUER":                      "https://example.okta.com",
 		"OKTA_USER_INFO":                   "false",
 		"OKTA_VERIFY_JWT":                  "false",
+		"OKTA_LOGOUT_TOKEN_REPLAY_TTL":     "0",
 		"OKTA_SOCIAL_PROVIDER":             "false",
 	}))
 	if err != nil {
@@ -78,7 +79,10 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 	if okta := cfg.Providers["okta"]; okta.ClockSkew != 30*time.Second || okta.CacheTTL != time.Hour {
 		t.Fatalf("okta's clock skew is %v and cache TTL %v", okta.ClockSkew, okta.CacheTTL)
 	}
-	if cfg.KeysRefetchInterval != 30*time.Second || cfg.LogoutTokenMaxAge != 10*time.Minute {
+	if acme.LogoutTokenReplayTTL != 0 || cfg.Providers["okta"].LogoutTokenReplayTTL >= 0 {
+		t.Fatalf("the replay TTLs are %v and %v", acme.LogoutTokenReplayTTL, cfg.Providers["okta"].LogoutTokenReplayTTL)
+	}
+	if cfg.KeysRefetchInterval != 30*time.Second {
 		t.Fatalf("the settings are %+v", cfg)
 	}
 }
@@ -167,7 +171,7 @@ func TestLoopbackBaseURLsMayUseHTTP(t *testing.T) {
 func TestZeroSettingsGetDefaults(t *testing.T) {
 	cfg := Config{}
 	cfg.defaults()
-	if cfg.Providers == nil || cfg.DiscoveryTimeout != 10*time.Second || cfg.LogoutTokenMaxAge != 10*time.Minute {
+	if cfg.Providers == nil || cfg.DiscoveryTimeout != 10*time.Second {
 		t.Fatalf("the settings are %+v", cfg)
 	}
 	cfg.Providers["acme"] = ProviderConfig{BaseURL: "https://id.test/", ClockSkew: -time.Second}

@@ -224,9 +224,6 @@ func (c *Config) defaults() {
 	if c.DiscoveryTimeout <= 0 {
 		c.DiscoveryTimeout = 10 * time.Second
 	}
-	if c.LogoutTokenMaxAge <= 0 {
-		c.LogoutTokenMaxAge = 10 * time.Minute
-	}
 	c.KeysRefetchInterval = max(c.KeysRefetchInterval, 0)
 }
 

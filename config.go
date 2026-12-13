@@ -43,11 +43,6 @@ type Config struct {
 	// changed. Providers rotate their keys, but a burst of forged tokens with
 	// made-up key IDs shouldn't make every request fetch them.
 	KeysRefetchInterval time.Duration
-	// LogoutTokenMaxAge is how old a back-channel logout token may be, by its
-	// iat, ten minutes unless changed. A token's jti is remembered at least
-	// this long (plus twice the clock skew), so a token can't be replayed
-	// once its jti is forgotten.
-	LogoutTokenMaxAge time.Duration
 	// DiscoveryTimeout bounds the discovery that Register runs for each
 	// provider it adds to social login, 10 seconds unless changed.
 	DiscoveryTimeout time.Duration
@@ -139,6 +134,14 @@ type ProviderConfig struct {
 	// that publish none. {PROVIDER}_JWT_PUBLIC_KEY sets it, or
 	// {PROVIDER}_PUBLIC_KEY as before; "\n" may be written out.
 	JWTPublicKey string
+	// LogoutTokenReplayTTL is how long a back-channel logout token's jti is
+	// remembered, so the token is refused if it comes again. When zero, it's
+	// until the token expires, plus the clock skew and a minute, after which
+	// the token is refused as expired. When negative, replays aren't
+	// checked, for an application that checks them itself.
+	// {PROVIDER}_LOGOUT_TOKEN_REPLAY_TTL sets it in seconds, 0 turning the
+	// check off.
+	LogoutTokenReplayTTL time.Duration
 	// ClockSkew is how far the provider's clock may drift from the
 	// application's when checking a token's iat, exp, nbf, and auth_time.
 	// {PROVIDER}_CLOCK_SKEW sets it in seconds, or else OIDC_LEEWAY for every
@@ -228,7 +231,6 @@ func configFromEnv(env *config.Env) (Config, error) {
 	cfg := Config{
 		Providers:           map[social.Provider]ProviderConfig{},
 		KeysRefetchInterval: 30 * time.Second,
-		LogoutTokenMaxAge:   10 * time.Minute,
 		DiscoveryTimeout:    10 * time.Second,
 	}
 
@@ -262,6 +264,7 @@ func configFromEnv(env *config.Env) (Config, error) {
 			JWTAlgorithm:          splitList(env.String(prefix+"_JWT_ALGORITHM", "")),
 			JWTPublicKey:          env.String(prefix+"_JWT_PUBLIC_KEY", env.String(prefix+"_PUBLIC_KEY", "")),
 			SkipSocialProvider:    !env.Bool(prefix+"_SOCIAL_PROVIDER", true),
+			LogoutTokenReplayTTL:  env.Value(prefix+"_LOGOUT_TOKEN_REPLAY_TTL", 0, parseReplayTTL),
 			ClockSkew:             env.Value(prefix+"_CLOCK_SKEW", leeway, parseSeconds),
 			CacheTTL:              env.Value(prefix+"_CACHE_TTL", time.Hour, parseSeconds),
 			HTTPTimeout:           env.Value(prefix+"_HTTP_TIMEOUT", 10*time.Second, parseSeconds),
@@ -370,6 +373,17 @@ func parseSeconds(value string) (time.Duration, error) {
 	}
 
 	return time.Duration(seconds * float64(time.Second)), nil
+}
+
+// parseReplayTTL reads {PROVIDER}_LOGOUT_TOKEN_REPLAY_TTL, where 0 turns
+// the replay check off.
+func parseReplayTTL(value string) (time.Duration, error) {
+	ttl, err := parseSeconds(value)
+	if err == nil && ttl == 0 {
+		return -1, nil
+	}
+
+	return ttl, err
 }
 
 // splitList splits a list separated by commas or whitespace.

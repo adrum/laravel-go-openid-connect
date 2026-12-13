@@ -92,6 +92,15 @@ func TestABackchannelLogoutIsUsedOnce(t *testing.T) {
 	app.backchannelLogout(token).AssertBadRequest().AssertJSONPath("error_description", "The logout token was already used.")
 }
 
+func TestReplaysCanBeLeftToTheApplication(t *testing.T) {
+	provider := oidctest.New(t)
+	app := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_LOGOUT_TOKEN_REPLAY_TTL": "0"}))
+	token := provider.LogoutToken("user-1", "")
+
+	app.backchannelLogout(token).AssertOK()
+	app.backchannelLogout(token).AssertOK()
+}
+
 func TestAFailedBackchannelLogoutMayBeSentAgain(t *testing.T) {
 	provider := oidctest.New(t)
 	app := newApp(t, provider, nil)
@@ -111,13 +120,11 @@ func TestLogoutTokensThatFailACheckAreRefused(t *testing.T) {
 		"another issuer":        {func(_, c map[string]any) { c["iss"] = "https://evil.example.com" }, "was issued by"},
 		"another audience":      {func(_, c map[string]any) { c["aud"] = "other" }, "isn't meant for this application"},
 		"an expiry in the past": {func(_, c map[string]any) { c["exp"] = time.Now().Add(-time.Hour).Unix() }, "has expired"},
+		"no expiry":             {func(_, c map[string]any) { delete(c, "exp") }, "has no exp"},
 		"no issue time":         {func(_, c map[string]any) { delete(c, "iat") }, "has no iat"},
-		"an old issue time": {func(_, c map[string]any) {
-			c["iat"], c["exp"] = time.Now().Add(-time.Hour).Unix(), time.Now().Add(time.Hour).Unix()
-		}, "is too old"},
-		"a future issue time": {func(_, c map[string]any) { c["iat"] = time.Now().Add(time.Hour).Unix() }, "issued in the future"},
-		"no event":            {func(_, c map[string]any) { delete(c, "events") }, "has no back-channel logout event"},
-		"another event":       {func(_, c map[string]any) { c["events"] = map[string]any{"urn:other": map[string]any{}} }, "has no back-channel logout event"},
+		"a future issue time":   {func(_, c map[string]any) { c["iat"] = time.Now().Add(time.Hour).Unix() }, "issued in the future"},
+		"no event":              {func(_, c map[string]any) { delete(c, "events") }, "has no back-channel logout event"},
+		"another event":         {func(_, c map[string]any) { c["events"] = map[string]any{"urn:other": map[string]any{}} }, "has no back-channel logout event"},
 		"an event that's no object": {func(_, c map[string]any) {
 			c["events"] = map[string]any{oidctest.LogoutEvent: true}
 		}, "has no back-channel logout event"},
