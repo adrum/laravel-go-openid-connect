@@ -422,7 +422,7 @@ func (i *Issuer) verifyIDToken(ctx context.Context, metadata *Metadata, issued *
 	}
 	claims := token.claims
 	now := date.Now(ctx)
-	check := claimsCheck{issuer: i.expectedIssuer(metadata), clientID: i.config.ClientID, now: now, leeway: i.pkg.Leeway, requireExp: true}
+	check := claimsCheck{issuer: i.expectedIssuer(metadata), clientID: i.config.ClientID, now: now, leeway: i.config.ClockSkew, requireExp: true}
 	if err := check.check(claims); err != nil {
 		return nil, invalid(err)
 	}
@@ -437,7 +437,7 @@ func (i *Issuer) verifyIDToken(ctx context.Context, metadata *Metadata, issued *
 		if !ok {
 			return nil, invalid(errors.New("has no auth_time, though the login set a max_age"))
 		}
-		if authTime.Add(time.Duration(login.MaxAge)*time.Second + i.pkg.Leeway).Before(now) {
+		if authTime.Add(time.Duration(login.MaxAge)*time.Second + i.config.ClockSkew).Before(now) {
 			return nil, invalid(errors.New("is for an authentication older than the login's max_age"))
 		}
 	}

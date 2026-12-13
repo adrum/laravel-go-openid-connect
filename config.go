@@ -1,10 +1,13 @@
 package oidc
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -34,14 +37,6 @@ type Config struct {
 	// provider acme-id reads ACME_ID_BASE_URL, ACME_ID_CLIENT_ID, and so on.
 	Providers map[social.Provider]ProviderConfig
 
-	// Leeway is how far a provider's clock may drift from the application's
-	// when checking a token's iat, exp, nbf, and auth_time. OIDC_LEEWAY sets
-	// it in seconds, 60 unless set.
-	Leeway time.Duration
-	// DiscoveryTTL is how long a discovery document is used before it's
-	// fetched again, an hour unless changed. A tick also refreshes every
-	// provider's document this often in server processes and queue workers.
-	DiscoveryTTL time.Duration
 	// KeysRefetchInterval is how soon after fetching a provider's keys a
 	// token signed by a key they lack may fetch them again, 30 seconds unless
 	// changed. Providers rotate their keys, but a burst of forged tokens with
@@ -49,8 +44,8 @@ type Config struct {
 	KeysRefetchInterval time.Duration
 	// LogoutTokenMaxAge is how old a back-channel logout token may be, by its
 	// iat, ten minutes unless changed. A token's jti is remembered at least
-	// this long (plus twice the leeway), so a token can't be replayed once
-	// its jti is forgotten.
+	// this long (plus twice the clock skew), so a token can't be replayed
+	// once its jti is forgotten.
 	LogoutTokenMaxAge time.Duration
 	// DiscoveryTimeout bounds the discovery that Register runs for each
 	// provider it adds to social login, 10 seconds unless changed.
@@ -110,6 +105,16 @@ type ProviderConfig struct {
 	// that publish none. {PROVIDER}_JWT_PUBLIC_KEY sets it, or
 	// {PROVIDER}_PUBLIC_KEY as before; "\n" may be written out.
 	JWTPublicKey string
+	// ClockSkew is how far the provider's clock may drift from the
+	// application's when checking a token's iat, exp, nbf, and auth_time.
+	// {PROVIDER}_CLOCK_SKEW sets it in seconds, or else OIDC_LEEWAY for every
+	// provider; it's zero unless set.
+	ClockSkew time.Duration
+	// CacheTTL is how long the discovery document and the provider's keys
+	// are used before they're fetched again, an hour unless set. A tick also
+	// refreshes every provider's document this often in server processes and
+	// queue workers. {PROVIDER}_CACHE_TTL sets it in seconds.
+	CacheTTL time.Duration
 	// SkipSocialProvider leaves the provider out of social login, so
 	// social.Redirect and social.User don't know it and Register doesn't
 	// discover it at startup. {PROVIDER}_SOCIAL_PROVIDER=false sets it.
@@ -145,8 +150,6 @@ var providerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 func configFromEnv(env *config.Env) (Config, error) {
 	cfg := Config{
 		Providers:           map[social.Provider]ProviderConfig{},
-		Leeway:              time.Duration(env.Int("OIDC_LEEWAY", 60)) * time.Second,
-		DiscoveryTTL:        time.Hour,
 		KeysRefetchInterval: 30 * time.Second,
 		LogoutTokenMaxAge:   10 * time.Minute,
 		DiscoveryTimeout:    10 * time.Second,
@@ -154,6 +157,7 @@ func configFromEnv(env *config.Env) (Config, error) {
 
 	// Names read the same variables when they differ only in case or in
 	// dashes and underscores, such as acme-id and acme_id.
+	leeway := env.Value("OIDC_LEEWAY", 0, parseSeconds)
 	named := map[string]string{}
 	for _, name := range splitList(env.String("OIDC_PROVIDERS", "")) {
 		if !providerName.MatchString(name) {
@@ -176,6 +180,8 @@ func configFromEnv(env *config.Env) (Config, error) {
 			TokenAuthMethod:       env.String(prefix+"_TOKEN_AUTH_METHOD", ""),
 			JWTPublicKey:          env.String(prefix+"_JWT_PUBLIC_KEY", env.String(prefix+"_PUBLIC_KEY", "")),
 			SkipSocialProvider:    !env.Bool(prefix+"_SOCIAL_PROVIDER", true),
+			ClockSkew:             env.Value(prefix+"_CLOCK_SKEW", leeway, parseSeconds),
+			CacheTTL:              env.Value(prefix+"_CACHE_TTL", time.Hour, parseSeconds),
 		}
 	}
 
@@ -198,6 +204,10 @@ func (p ProviderConfig) resolve() ProviderConfig {
 		p.BaseURL, p.Issuer = p.Issuer, ""
 	}
 	p.BaseURL = strings.TrimRight(p.BaseURL, "/")
+	if p.CacheTTL <= 0 {
+		p.CacheTTL = time.Hour
+	}
+	p.ClockSkew = max(p.ClockSkew, 0)
 
 	return p
 }
@@ -229,6 +239,16 @@ func (c *Config) validate() error {
 // ACME_ID_*.
 func envPrefix(name string) string {
 	return strings.ReplaceAll(strings.ToUpper(name), "-", "_")
+}
+
+// parseSeconds reads a number of seconds, such as 30 or 2.5.
+func parseSeconds(value string) (time.Duration, error) {
+	seconds, err := strconv.ParseFloat(value, 64)
+	if err != nil || seconds < 0 || math.IsInf(seconds, 0) {
+		return 0, errors.New("isn't a number of seconds")
+	}
+
+	return time.Duration(seconds * float64(time.Second)), nil
 }
 
 // splitList splits a list separated by commas or whitespace.

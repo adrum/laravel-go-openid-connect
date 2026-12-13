@@ -129,10 +129,16 @@ func (o *OpenIDConnect) Register(app *laravel.Registrar) error {
 		route.Post("/auth/{provider}/backchannel-logout", issuers.backchannelLogout).Name("oidc.backchannel-logout")
 	})
 	if len(issuers.issuers) > 0 {
+		every := time.Duration(0)
+		for _, provider := range cfg.Providers {
+			if every == 0 || provider.CacheTTL < every {
+				every = provider.CacheTTL
+			}
+		}
 		app.Ticks(laravel.Tick{
 			Name:        "oidc:discover",
-			Every:       cfg.DiscoveryTTL,
-			Jitter:      min(5*time.Minute, cfg.DiscoveryTTL/10),
+			Every:       every,
+			Jitter:      min(5*time.Minute, every/10),
 			Immediately: true,
 			Run:         issuers.refresh,
 		})
@@ -215,16 +221,12 @@ func (c *Config) defaults() {
 	if c.Providers == nil {
 		c.Providers = map[social.Provider]ProviderConfig{}
 	}
-	if c.DiscoveryTTL <= 0 {
-		c.DiscoveryTTL = time.Hour
-	}
 	if c.DiscoveryTimeout <= 0 {
 		c.DiscoveryTimeout = 10 * time.Second
 	}
 	if c.LogoutTokenMaxAge <= 0 {
 		c.LogoutTokenMaxAge = 10 * time.Minute
 	}
-	c.Leeway = max(c.Leeway, 0)
 	c.KeysRefetchInterval = max(c.KeysRefetchInterval, 0)
 }
 

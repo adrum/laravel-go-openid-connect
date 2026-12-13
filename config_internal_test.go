@@ -14,6 +14,8 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 	cfg, err := configFromEnv(config.NewEnv(map[string]string{
 		"OIDC_PROVIDERS":                   "acme-id, okta",
 		"OIDC_LEEWAY":                      "30",
+		"ACME_ID_CLOCK_SKEW":               "2.5",
+		"ACME_ID_CACHE_TTL":                "600",
 		"ACME_ID_BASE_URL":                 "https://id.example.com/",
 		"ACME_ID_ISSUER":                   "https://issuer.example.com",
 		"ACME_ID_CLIENT_ID":                "acme-client",
@@ -47,7 +49,13 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 	if okta := cfg.Providers["okta"]; okta.BaseURL != "https://example.okta.com" || okta.Issuer != "" || !okta.SkipUserInfo || !okta.SkipSocialProvider {
 		t.Fatalf("okta is %+v", okta)
 	}
-	if cfg.Leeway != 30*time.Second || cfg.DiscoveryTTL != time.Hour || cfg.KeysRefetchInterval != 30*time.Second || cfg.LogoutTokenMaxAge != 10*time.Minute {
+	if acme.ClockSkew != 2500*time.Millisecond || acme.CacheTTL != 10*time.Minute {
+		t.Fatalf("acme-id's clock skew is %v and cache TTL %v", acme.ClockSkew, acme.CacheTTL)
+	}
+	if okta := cfg.Providers["okta"]; okta.ClockSkew != 30*time.Second || okta.CacheTTL != time.Hour {
+		t.Fatalf("okta's clock skew is %v and cache TTL %v", okta.ClockSkew, okta.CacheTTL)
+	}
+	if cfg.KeysRefetchInterval != 30*time.Second || cfg.LogoutTokenMaxAge != 10*time.Minute {
 		t.Fatalf("the settings are %+v", cfg)
 	}
 }
@@ -63,6 +71,16 @@ func TestAProviderWithoutABaseURLStopsTheApplication(t *testing.T) {
 	}
 	_, err = configFromEnv(config.NewEnv(map[string]string{"OIDC_PROVIDERS": "ac/me"}))
 	if err == nil || !strings.Contains(err.Error(), "isn't a provider name") {
+		t.Fatalf("the error is %v", err)
+	}
+}
+
+func TestAClockSkewThatIsntSecondsIsReported(t *testing.T) {
+	env := config.NewEnv(map[string]string{"OIDC_PROVIDERS": "acme", "ACME_CLOCK_SKEW": "1m"})
+	if _, err := configFromEnv(env); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Err(); err == nil || !strings.Contains(err.Error(), "ACME_CLOCK_SKEW") {
 		t.Fatalf("the error is %v", err)
 	}
 }
@@ -96,9 +114,14 @@ func TestInvalidSettingsStopTheApplication(t *testing.T) {
 }
 
 func TestZeroSettingsGetDefaults(t *testing.T) {
-	cfg := Config{Leeway: -time.Second}
+	cfg := Config{}
 	cfg.defaults()
-	if cfg.Providers == nil || cfg.DiscoveryTTL != time.Hour || cfg.DiscoveryTimeout != 10*time.Second || cfg.LogoutTokenMaxAge != 10*time.Minute || cfg.Leeway != 0 {
+	if cfg.Providers == nil || cfg.DiscoveryTimeout != 10*time.Second || cfg.LogoutTokenMaxAge != 10*time.Minute {
 		t.Fatalf("the settings are %+v", cfg)
+	}
+	cfg.Providers["acme"] = ProviderConfig{BaseURL: "https://id.test/", ClockSkew: -time.Second}
+	cfg.resolve()
+	if acme := cfg.Providers["acme"]; acme.BaseURL != "https://id.test" || acme.CacheTTL != time.Hour || acme.ClockSkew != 0 {
+		t.Fatalf("acme is %+v", acme)
 	}
 }

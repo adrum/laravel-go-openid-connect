@@ -114,7 +114,7 @@ func (i *Issuer) verifyLogoutToken(ctx context.Context, token string) (*Backchan
 		return nil, "", fmt.Errorf("has the type %q, not logout+jwt", verified.header.Typ)
 	}
 
-	claims, now, leeway := verified.claims, date.Now(ctx), i.pkg.Leeway
+	claims, now, leeway := verified.claims, date.Now(ctx), i.config.ClockSkew
 	check := claimsCheck{issuer: i.expectedIssuer(metadata), clientID: i.config.ClientID, now: now, leeway: leeway}
 	if err := check.check(claims); err != nil {
 		return nil, "", err

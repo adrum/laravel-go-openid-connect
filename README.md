@@ -2,7 +2,7 @@
 
 An OpenID Connect client (relying party) for [Laravel for Go](https://go.laravel.com)'s social login. Each provider you name is configured from its issuer's discovery document, and its logins are checked the way OpenID Connect asks:
 
-- Discovery from `{base_url}/.well-known/openid-configuration`, cached and refreshed hourly
+- Discovery from `{base_url}/.well-known/openid-configuration`, cached with the keys and refreshed hourly
 - The authorization code flow with `state`, PKCE (`S256`) and a `nonce`, all kept in the session
 - ID tokens verified against the provider's JWKS: RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512 and EdDSA, with keys fetched again when the provider rotates them
 - ID token checks: `iss`, `aud`, `azp`, `exp`, `iat`, `nbf` (with leeway), `nonce`, `at_hash`, and `auth_time` when you ask for a `max_age`
@@ -45,7 +45,7 @@ ACME_CLIENT_SECRET=
 | Variable | Default | |
 | --- | --- | --- |
 | `OIDC_PROVIDERS` | none | Provider names, separated by commas |
-| `OIDC_LEEWAY` | `60` | Seconds a provider's clock may drift from yours |
+| `OIDC_LEEWAY` | `0` | The default `{PROVIDER}_CLOCK_SKEW` |
 | `{PROVIDER}_BASE_URL` | required | The issuer's URL; discovery is `{base_url}/.well-known/openid-configuration` |
 | `{PROVIDER}_ISSUER` | the discovery document's `issuer` | Overrides the `iss` claim tokens must have. Set alone, without a base URL, it's the base URL, as before `{PROVIDER}_BASE_URL` existed. |
 | `{PROVIDER}_CLIENT_ID`, `{PROVIDER}_CLIENT_SECRET` | none | Without a client ID, logins fail with `social.ErrNotConfigured`. Without a secret, the client is public and relies on PKCE. |
@@ -55,6 +55,8 @@ ACME_CLIENT_SECRET=
 | `{PROVIDER}_POST_LOGOUT_REDIRECT_URI` | none | Where the provider sends users after logout |
 | `{PROVIDER}_TOKEN_AUTH_METHOD` | what the provider advertises, preferring basic | `client_secret_basic` or `client_secret_post` |
 | `{PROVIDER}_JWT_PUBLIC_KEY` | none | A PEM public key or certificate that verifies tokens instead of the provider's JWKS. `\n` may be written out. `{PROVIDER}_PUBLIC_KEY` also works. |
+| `{PROVIDER}_CLOCK_SKEW` | `OIDC_LEEWAY` | Seconds the provider's clock may drift from yours, for `exp`, `nbf`, `iat` and `auth_time` |
+| `{PROVIDER}_CACHE_TTL` | `3600` | Seconds the discovery document and the keys are kept |
 | `{PROVIDER}_SOCIAL_PROVIDER` | `true` | Add the provider to social login (see below) |
 
 Register `https://your-app.test/auth/acme/callback` as the client's redirect URI with the provider. A provider without a base URL stops the application from starting.
@@ -72,7 +74,7 @@ oidc.New(func(cfg *oidc.Config) {
 })
 ```
 
-`Config` also holds the discovery TTL (an hour), how soon an unknown key may fetch the keys again (30 seconds), how old a logout token may be (ten minutes), the HTTP client, and the session store back-channel logout destroys sessions in.
+`Config` also holds how soon an unknown key may fetch the keys again (30 seconds), how old a logout token may be (ten minutes), the HTTP client, and the session store back-channel logout destroys sessions in.
 
 ## Usage
 

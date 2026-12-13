@@ -214,10 +214,10 @@ func TestTheClockMayDriftByTheLeeway(t *testing.T) {
 		c["iat"] = time.Now().Add(30 * time.Second).Unix()
 		c["nbf"] = time.Now().Add(30 * time.Second).Unix()
 	})
-	app := newApp(t, provider, nil)
+	app := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_CLOCK_SKEW": "60"}))
 	app.login().AssertOK()
 
-	strict := newApp(t, provider, func(cfg *oidc.Config) { cfg.Leeway = 0 })
+	strict := newApp(t, provider, nil)
 	assertProviderError(t, strict.login(), "issued in the future")
 }
 

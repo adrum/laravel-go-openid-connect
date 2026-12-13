@@ -1,7 +1,10 @@
 package oidc_test
 
 import (
+	"errors"
+	"net/http"
 	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +15,54 @@ import (
 )
 
 const discoveryPath = "/.well-known/openid-configuration"
+
+// cacheFor sets acme's cache TTL.
+func cacheFor(ttl time.Duration) func(cfg *oidc.Config) {
+	return func(cfg *oidc.Config) {
+		acme := cfg.Providers["acme"]
+		acme.CacheTTL = ttl
+		cfg.Providers["acme"] = acme
+	}
+}
+
+func TestKeysAreFetchedAgainAfterTheCacheTTL(t *testing.T) {
+	provider := oidctest.New(t)
+	app := newApp(t, provider, func(cfg *oidc.Config) {
+		cacheFor(time.Nanosecond)(cfg)
+		cfg.KeysRefetchInterval = time.Hour
+	})
+	app.login().AssertOK()
+	app.login().AssertOK()
+
+	if n := provider.Requests("/jwks"); n != 2 {
+		t.Fatalf("the keys were fetched %d times", n)
+	}
+}
+
+func TestStaleKeysAreUsedWhileTheyCantBeFetched(t *testing.T) {
+	provider := oidctest.New(t)
+	var failing atomic.Bool
+	app := newApp(t, provider, func(cfg *oidc.Config) {
+		cacheFor(time.Nanosecond)(cfg)
+		cfg.HTTPClient = &http.Client{Transport: roundTripper(func(req *http.Request) (*http.Response, error) {
+			if failing.Load() && req.URL.Path == "/jwks" {
+				return nil, errors.New("the network is down")
+			}
+
+			return http.DefaultTransport.RoundTrip(req)
+		})}
+	})
+	app.login().AssertOK()
+
+	failing.Store(true)
+	app.login().AssertOK()
+}
+
+type roundTripper func(req *http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
 
 func TestDiscoveryIsCachedBetweenLogins(t *testing.T) {
 	provider := oidctest.New(t)
@@ -31,7 +82,7 @@ func TestDiscoveryIsCachedBetweenLogins(t *testing.T) {
 
 func TestDiscoveryIsRefreshedAfterItsTTL(t *testing.T) {
 	provider := oidctest.New(t)
-	app := newApp(t, provider, func(cfg *oidc.Config) { cfg.DiscoveryTTL = time.Nanosecond })
+	app := newApp(t, provider, cacheFor(time.Nanosecond))
 	before := provider.Requests(discoveryPath)
 
 	app.login().AssertOK()
@@ -44,7 +95,7 @@ func TestDiscoveryIsRefreshedAfterItsTTL(t *testing.T) {
 
 func TestAFailedRefreshKeepsTheDocumentFetchedBefore(t *testing.T) {
 	provider := oidctest.New(t)
-	app := newApp(t, provider, func(cfg *oidc.Config) { cfg.DiscoveryTTL = time.Nanosecond })
+	app := newApp(t, provider, cacheFor(time.Nanosecond))
 	app.login().AssertOK()
 
 	provider.ChangeDiscovery(func(d map[string]any) { delete(d, "token_endpoint") })
@@ -183,7 +234,7 @@ func TestMovedKeysAreFetchedFromTheirNewURL(t *testing.T) {
 	provider := oidctest.New(t)
 	app := newApp(t, provider, func(cfg *oidc.Config) {
 		cfg.KeysRefetchInterval = time.Hour
-		cfg.DiscoveryTTL = time.Nanosecond
+		cacheFor(time.Nanosecond)(cfg)
 	})
 	app.login().AssertOK()
 

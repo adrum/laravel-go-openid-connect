@@ -147,14 +147,14 @@ func (i *Issuer) Config() ProviderConfig {
 }
 
 // Metadata returns the provider's discovery document, fetching it when it
-// hasn't been fetched yet or is older than [Config.DiscoveryTTL]. When a
+// hasn't been fetched yet or is older than [ProviderConfig.CacheTTL]. When a
 // refresh fails, the document fetched before is used until a refresh
 // succeeds.
 func (i *Issuer) Metadata(ctx context.Context) (*Metadata, error) {
 	i.mu.RLock()
 	metadata, age := i.metadata, time.Since(i.discoveredAt)
 	i.mu.RUnlock()
-	if metadata != nil && age < i.pkg.DiscoveryTTL {
+	if metadata != nil && age < i.config.CacheTTL {
 		return metadata, nil
 	}
 
@@ -213,8 +213,9 @@ func (i *Issuer) Discover(ctx context.Context) (*Metadata, error) {
 	return &found, nil
 }
 
-// key returns the key that signed a token with kid and alg. A key the cached
-// set lacks fetches the set again, at most once per
+// key returns the key that signed a token with kid and alg. The keys are
+// fetched again once they're older than [ProviderConfig.CacheTTL], and when
+// the cached set lacks the key, at most once per
 // [Config.KeysRefetchInterval], since providers rotate their keys.
 func (i *Issuer) key(ctx context.Context, kid, alg string) (*signingKey, error) {
 	if i.publicKey != nil {
@@ -228,10 +229,12 @@ func (i *Issuer) key(ctx context.Context, kid, alg string) (*signingKey, error) 
 	i.mu.RLock()
 	keys, at := i.keys, i.keysAt
 	i.mu.RUnlock()
-	if key := findKey(keys, kid, alg); key != nil {
-		return key, nil
+	fresh := time.Since(at) < i.config.CacheTTL
+	cached := findKey(keys, kid, alg)
+	if cached != nil && fresh {
+		return cached, nil
 	}
-	if !at.IsZero() && time.Since(at) < i.pkg.KeysRefetchInterval {
+	if fresh && time.Since(at) < i.pkg.KeysRefetchInterval {
 		return nil, unknownKey(kid)
 	}
 
@@ -251,6 +254,11 @@ func (i *Issuer) key(ctx context.Context, kid, alg string) (*signingKey, error) 
 	}
 
 	keys, err := i.fetchKeys(ctx)
+	if err != nil && cached != nil {
+		slog.WarnContext(ctx, "oidc: couldn't refresh the provider's keys; using those fetched before", "provider", i.name, "error", err)
+
+		return cached, nil
+	}
 	if err != nil {
 		return nil, err
 	}
