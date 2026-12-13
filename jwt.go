@@ -369,17 +369,19 @@ func (t *jws) verifyWithAny(keys []*signingKey) error {
 // it, who it's for, and when it's valid (OpenID Connect Core 3.1.3.7 and
 // Back-Channel Logout 2.6).
 type claimsCheck struct {
-	issuer   string
-	clientID string
-	now      time.Time
-	leeway   time.Duration
+	issuer string
+	// validator compares the token's iss with issuer.
+	validator IssuerValidator
+	clientID  string
+	now       time.Time
+	leeway    time.Duration
 	// requireExp refuses a token without exp, as ID tokens must have one.
 	requireExp bool
 }
 
 func (c claimsCheck) check(claims map[string]any) error {
-	if iss := text(claims, "iss"); iss != c.issuer {
-		return fmt.Errorf("was issued by %q, not %q", iss, c.issuer)
+	if !issuerValidator(c.validator).ValidIssuer(c.issuer, claims) {
+		return fmt.Errorf("was issued by %q, not %q", text(claims, "iss"), c.issuer)
 	}
 
 	audiences := audiences(claims)

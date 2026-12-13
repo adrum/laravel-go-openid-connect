@@ -125,6 +125,19 @@ return oidc.RedirectWith(r, "acme", oidc.Options{
 })
 ```
 
+### Issuer validators
+
+Every token's `iss` must equal `{PROVIDER}_ISSUER`, or else the discovery document's `issuer`. For an issuer an exact comparison can't handle, set an `oidc.IssuerValidator`, which gets the expected issuer and all of the token's claims:
+
+```go
+acme.IssuerValidator = oidc.IssuerValidatorFunc(func(expected string, claims map[string]any) bool {
+	iss, _ := claims["iss"].(string)
+	return strings.HasPrefix(iss, "https://sso.example.com/")
+})
+```
+
+It checks ID tokens, logout tokens, signed user info and the callback's `iss` parameter. `oidc.EntraIssuerValidator` puts the token's `tid` in place of the `{tenantid}` in an Entra multi-tenant issuer. `oidc.CallbackWith` and `oidc.UserWith` take a validator for one login in `oidc.CallbackOptions`.
+
 `User` returns `social.ErrDenied` when the user cancels at the provider, `social.ErrInvalidState` for a callback that doesn't match a pending login, and a `*social.ProviderError` (HTTP 502) when the provider fails or anything it returns fails a check. `oidc.Discover(ctx, "acme")` returns the provider's discovery document.
 
 ### Social login

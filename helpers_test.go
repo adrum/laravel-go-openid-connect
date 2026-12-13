@@ -26,6 +26,8 @@ type app struct {
 	provider *oidctest.Provider
 	// logouts are the BackchannelLogout events dispatched.
 	logouts *events
+	// callback is what the callback route completes logins with.
+	callback *oidc.CallbackOptions
 }
 
 type events struct {
@@ -65,6 +67,7 @@ func newApp(t *testing.T, provider *oidctest.Provider, configure func(cfg *oidc.
 	env := map[string]string{"SESSION_DRIVER": "memory"}
 	maps.Copy(env, provider.Env("acme"))
 	logouts := &events{}
+	callback := &oidc.CallbackOptions{}
 
 	client := laraveltest.New(t, laravel.Options{
 		Packages: []laravel.Package{oidc.New(changes...)},
@@ -88,7 +91,7 @@ func newApp(t *testing.T, provider *oidctest.Provider, configure func(cfg *oidc.
 				return oidc.RedirectWith(r, social.Provider(r.PathValue("provider")), options)
 			})
 			route.Get("/auth/{provider}/callback", func(r *web.Request) *web.Response {
-				login, err := oidc.Callback(r, social.Provider(r.PathValue("provider")))
+				login, err := oidc.CallbackWith(r, social.Provider(r.PathValue("provider")), *callback)
 				if err != nil {
 					return web.Fail(err)
 				}
@@ -146,7 +149,7 @@ func newApp(t *testing.T, provider *oidctest.Provider, configure func(cfg *oidc.
 		}},
 	}, append([]laraveltest.Option{laraveltest.Env(env)}, with...)...)
 
-	return &app{Client: client, provider: provider, logouts: logouts}
+	return &app{Client: client, provider: provider, logouts: logouts, callback: callback}
 }
 
 // login logs in through the package's routes and returns the callback's

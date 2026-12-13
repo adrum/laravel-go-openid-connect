@@ -162,6 +162,13 @@ type Login struct {
 	SID string
 }
 
+// CallbackOptions customizes how [CallbackWith] completes a login.
+type CallbackOptions struct {
+	// IssuerValidator compares the iss claim of this login's tokens with
+	// the expected issuer, instead of [ProviderConfig.IssuerValidator].
+	IssuerValidator IssuerValidator
+}
+
 // User completes the login that [Redirect] started and returns the user's
 // profile, as social.User does:
 //
@@ -185,7 +192,12 @@ type Login struct {
 // fails a check, or an HTTP 404 error for an unknown provider. It panics if
 // r has no session.
 func User(r *web.Request, provider social.Provider) (*social.Profile, error) {
-	login, err := Callback(r, provider)
+	return UserWith(r, provider, CallbackOptions{})
+}
+
+// UserWith completes a login like [User], with options.
+func UserWith(r *web.Request, provider social.Provider, options CallbackOptions) (*social.Profile, error) {
+	login, err := CallbackWith(r, provider, options)
 	if err != nil {
 		return nil, err
 	}
@@ -196,6 +208,13 @@ func User(r *web.Request, provider social.Provider) (*social.Profile, error) {
 // Callback completes a login like [User], and also returns the verified ID
 // token.
 func Callback(r *web.Request, provider social.Provider) (*Login, error) {
+	return CallbackWith(r, provider, CallbackOptions{})
+}
+
+// CallbackWith completes a login like [Callback], with options:
+//
+//	login, err := oidc.CallbackWith(r, "acme", oidc.CallbackOptions{IssuerValidator: myValidator})
+func CallbackWith(r *web.Request, provider social.Provider, options CallbackOptions) (*Login, error) {
 	issuer, err := issuerOf(r, provider)
 	if err != nil {
 		return nil, err
@@ -207,7 +226,8 @@ func Callback(r *web.Request, provider social.Provider) (*Login, error) {
 	if err != nil {
 		return nil, err
 	}
-	pending, code, err := issuer.callback(r, metadata)
+	validator := issuerValidator(options.IssuerValidator, issuer.config.IssuerValidator)
+	pending, code, err := issuer.callback(r, metadata, validator)
 	if err != nil {
 		return nil, err
 	}
@@ -216,14 +236,14 @@ func Callback(r *web.Request, provider social.Provider) (*Login, error) {
 	if err != nil {
 		return nil, err
 	}
-	claims, err := issuer.verifyIDToken(r, metadata, issued, pending)
+	claims, err := issuer.verifyIDToken(r, metadata, issued, pending, validator)
 	if err != nil {
 		return nil, err
 	}
 
 	all := maps.Clone(claims)
 	if !issuer.config.SkipUserInfo && metadata.UserInfoEndpoint != "" {
-		info, err := issuer.userInfo(r, metadata, issued.AccessToken)
+		info, err := issuer.userInfo(r, metadata, issued.AccessToken, validator)
 		if err != nil {
 			return nil, err
 		}
@@ -252,7 +272,7 @@ func Callback(r *web.Request, provider social.Provider) (*Login, error) {
 // callback checks the callback's state against the session's pending login,
 // consumes the pending login once its state matches, and returns it with
 // the callback's code.
-func (i *Issuer) callback(r *web.Request, metadata *Metadata) (pendingLogin, string, error) {
+func (i *Issuer) callback(r *web.Request, metadata *Metadata, validator IssuerValidator) (pendingLogin, string, error) {
 	s := r.Session()
 	login, ok := s.Value[pendingLogin](pendingKey(i.name))
 	query := r.URL.Query()
@@ -264,7 +284,7 @@ func (i *Issuer) callback(r *web.Request, metadata *Metadata) (pendingLogin, str
 	// RFC 9207: a callback naming another issuer came from a provider the
 	// user was sent to by mistake, or by an attacker mixing providers up.
 	switch iss, sent := query.Get("iss"), query.Has("iss"); {
-	case sent && iss != i.expectedIssuer(metadata):
+	case sent && !validator.ValidIssuer(i.expectedIssuer(metadata), map[string]any{"iss": iss}):
 		return pendingLogin{}, "", i.error("the callback names the issuer %q, not %q", iss, i.expectedIssuer(metadata))
 	case !sent && metadata.AuthorizationResponseIssParameterSupported:
 		return pendingLogin{}, "", i.error("the callback names no issuer, which the provider says it sends")
@@ -413,7 +433,7 @@ func oauthError(body []byte) string {
 
 // verifyIDToken checks the ID token as OpenID Connect Core 3.1.3.7 requires,
 // and returns its claims.
-func (i *Issuer) verifyIDToken(ctx context.Context, metadata *Metadata, issued *tokens, login pendingLogin) (map[string]any, error) {
+func (i *Issuer) verifyIDToken(ctx context.Context, metadata *Metadata, issued *tokens, login pendingLogin, validator IssuerValidator) (map[string]any, error) {
 	invalid := func(err error) error { return i.error("the ID token %v", err) }
 
 	token, err := i.verify(ctx, issued.IDToken, i.algorithms(metadata))
@@ -422,7 +442,7 @@ func (i *Issuer) verifyIDToken(ctx context.Context, metadata *Metadata, issued *
 	}
 	claims := token.claims
 	now := date.Now(ctx)
-	check := claimsCheck{issuer: i.expectedIssuer(metadata), clientID: i.config.ClientID, now: now, leeway: i.config.ClockSkew, requireExp: true}
+	check := claimsCheck{issuer: i.expectedIssuer(metadata), validator: validator, clientID: i.config.ClientID, now: now, leeway: i.config.ClockSkew, requireExp: true}
 	if err := check.check(claims); err != nil {
 		return nil, invalid(err)
 	}
@@ -451,7 +471,7 @@ func (i *Issuer) verifyIDToken(ctx context.Context, metadata *Metadata, issued *
 // userInfo fetches the user info endpoint's claims with the access token. A
 // signed response (application/jwt) is verified like an ID token's
 // signature, and its iss and aud checked when present (Core 5.3.2).
-func (i *Issuer) userInfo(ctx context.Context, metadata *Metadata, accessToken string) (map[string]any, error) {
+func (i *Issuer) userInfo(ctx context.Context, metadata *Metadata, accessToken string, validator IssuerValidator) (map[string]any, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, metadata.UserInfoEndpoint, nil)
 	if err != nil {
 		return nil, i.error("the user info endpoint is invalid: %v", err)
@@ -473,7 +493,7 @@ func (i *Issuer) userInfo(ctx context.Context, metadata *Metadata, accessToken s
 			return nil, i.error("the user info %v", err)
 		}
 		claims = token.claims
-		if iss, ok := claims["iss"]; ok && iss != i.expectedIssuer(metadata) {
+		if iss, ok := claims["iss"]; ok && !validator.ValidIssuer(i.expectedIssuer(metadata), claims) {
 			return nil, i.error("the user info was issued by %v, not %q", iss, i.expectedIssuer(metadata))
 		}
 		if _, ok := claims["aud"]; ok && !slices.Contains(audiences(claims), i.config.ClientID) {

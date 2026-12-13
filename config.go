@@ -74,6 +74,9 @@ type ProviderConfig struct {
 	// BaseURL is empty, Issuer is the BaseURL instead, as it was before
 	// BaseURL existed.
 	Issuer string
+	// IssuerValidator compares the iss claim of the provider's tokens with
+	// the expected issuer, exactly unless set.
+	IssuerValidator IssuerValidator
 	// ClientID is the client's ID at the provider. While it's empty, logins
 	// fail with social.ErrNotConfigured. {PROVIDER}_CLIENT_ID sets it.
 	ClientID string
