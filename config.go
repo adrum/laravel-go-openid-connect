@@ -3,6 +3,7 @@ package oidc
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -32,6 +33,10 @@ var DefaultScopes = []string{"openid", "email", "profile"}
 //		}
 //	})
 type Config struct {
+	// Kinds are the kinds of provider [ProviderConfig.Provider] may name,
+	// the built-in [Kinds] unless changed. Add one for a provider of your
+	// own shape.
+	Kinds map[string]Kind
 	// Providers are the OpenID Connect providers, by the name social login
 	// and this package know each by. OIDC_PROVIDERS names them, separated by
 	// commas, and each reads its settings from variables named after it: the
@@ -60,6 +65,20 @@ type Config struct {
 
 // ProviderConfig is one OpenID Connect provider.
 type ProviderConfig struct {
+	// Provider names the provider's [Kind] in [Config.Kinds], such as
+	// keycloak, whose defaults fill in what this config leaves unset. When
+	// empty, BaseURL must be set. {PROVIDER}_PROVIDER sets it.
+	Provider string
+	// Tenant, ServerURL, Realm, Domain, and AuthServer are what a kind
+	// builds the BaseURL from: a Keycloak ServerURL and Realm, or an Auth0
+	// or Okta Domain, with an Okta AuthServer. {PROVIDER}_TENANT,
+	// {PROVIDER}_SERVER_URL, {PROVIDER}_REALM, {PROVIDER}_DOMAIN, and
+	// {PROVIDER}_AUTH_SERVER set them.
+	Tenant     string
+	ServerURL  string
+	Realm      string
+	Domain     string
+	AuthServer string
 	// BaseURL is the issuer's URL, such as https://id.example.com.
 	// Discovery reads {BaseURL}/.well-known/openid-configuration.
 	// {PROVIDER}_BASE_URL sets it.
@@ -229,6 +248,7 @@ var providerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 // configFromEnv reads the settings from the environment.
 func configFromEnv(env *config.Env) (Config, error) {
 	cfg := Config{
+		Kinds:               Kinds(),
 		Providers:           map[social.Provider]ProviderConfig{},
 		KeysRefetchInterval: 30 * time.Second,
 		DiscoveryTimeout:    10 * time.Second,
@@ -248,6 +268,12 @@ func configFromEnv(env *config.Env) (Config, error) {
 		}
 		named[prefix] = name
 		cfg.Providers[social.Provider(name)] = ProviderConfig{
+			Provider:              env.String(prefix+"_PROVIDER", ""),
+			Tenant:                env.String(prefix+"_TENANT", ""),
+			ServerURL:             env.String(prefix+"_SERVER_URL", ""),
+			Realm:                 env.String(prefix+"_REALM", ""),
+			Domain:                env.String(prefix+"_DOMAIN", ""),
+			AuthServer:            env.String(prefix+"_AUTH_SERVER", ""),
 			BaseURL:               env.String(prefix+"_BASE_URL", ""),
 			Issuer:                env.String(prefix+"_ISSUER", ""),
 			ClientID:              env.String(prefix+"_CLIENT_ID", ""),
@@ -266,9 +292,9 @@ func configFromEnv(env *config.Env) (Config, error) {
 			SkipSocialProvider:    !env.Bool(prefix+"_SOCIAL_PROVIDER", true),
 			LogoutTokenReplayTTL:  env.Value(prefix+"_LOGOUT_TOKEN_REPLAY_TTL", 0, parseReplayTTL),
 			ClockSkew:             env.Value(prefix+"_CLOCK_SKEW", leeway, parseSeconds),
-			CacheTTL:              env.Value(prefix+"_CACHE_TTL", time.Hour, parseSeconds),
-			HTTPTimeout:           env.Value(prefix+"_HTTP_TIMEOUT", 10*time.Second, parseSeconds),
-			HTTPConnectTimeout:    env.Value(prefix+"_HTTP_CONNECT_TIMEOUT", 5*time.Second, parseSeconds),
+			CacheTTL:              env.Value(prefix+"_CACHE_TTL", 0, parseSeconds),
+			HTTPTimeout:           env.Value(prefix+"_HTTP_TIMEOUT", 0, parseSeconds),
+			HTTPConnectTimeout:    env.Value(prefix+"_HTTP_CONNECT_TIMEOUT", 0, parseSeconds),
 			Proxy:                 env.String(prefix+"_PROXY", ""),
 		}
 	}
@@ -278,10 +304,21 @@ func configFromEnv(env *config.Env) (Config, error) {
 
 // resolve completes each provider's settings once the application has
 // changed them.
-func (c *Config) resolve() {
+func (c *Config) resolve() error {
 	for name, provider := range c.Providers {
+		if provider.Provider != "" {
+			kind, ok := c.Kinds[strings.ToLower(provider.Provider)]
+			if !ok || kind == nil {
+				names := slices.Sorted(maps.Keys(c.Kinds))
+
+				return fmt.Errorf("the %s provider's kind %q isn't one of %s: set %s_PROVIDER to one", name, provider.Provider, strings.Join(names, ", "), envPrefix(string(name)))
+			}
+			provider = provider.withDefaults(kind.Defaults(provider))
+		}
 		c.Providers[name] = provider.resolve()
 	}
+
+	return nil
 }
 
 // resolve returns the provider's settings with what they imply filled in.

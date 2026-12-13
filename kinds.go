@@ -1,0 +1,157 @@
+package oidc
+
+import (
+	"cmp"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// A Kind knows the shape of one identity provider, so a provider of that
+// kind is configured with friendlier settings, such as a Keycloak realm,
+// instead of its base URL. [ProviderConfig.Provider] names the provider's
+// kind in [Config.Kinds]: keycloak, auth0, okta, or google, or one the
+// application adds:
+//
+//	oidc.New(func(cfg *oidc.Config) {
+//		cfg.Kinds["mycorp"] = oidc.KindFunc(func(p oidc.ProviderConfig) oidc.ProviderConfig {
+//			return oidc.ProviderConfig{
+//				BaseURL:   "https://sso.mycorp.example/tenants/" + cmp.Or(p.Tenant, "default"),
+//				ClockSkew: 30 * time.Second,
+//			}
+//		})
+//	})
+type Kind interface {
+	// Defaults returns the settings p implies, such as a BaseURL built from
+	// p's Realm. Each setting p has itself wins over the one returned.
+	Defaults(p ProviderConfig) ProviderConfig
+}
+
+// KindFunc is a function that is a [Kind].
+type KindFunc func(p ProviderConfig) ProviderConfig
+
+// Defaults calls f.
+func (f KindFunc) Defaults(p ProviderConfig) ProviderConfig {
+	return f(p)
+}
+
+// Kinds returns the built-in kinds, by the name [ProviderConfig.Provider]
+// gives them.
+func Kinds() map[string]Kind {
+	return map[string]Kind{
+		"keycloak": Keycloak{},
+		"auth0":    Auth0{},
+		"okta":     Okta{},
+		"google":   Google{},
+	}
+}
+
+// Keycloak is a Keycloak realm, whose issuer is {ServerURL}/realms/{Realm}.
+type Keycloak struct{}
+
+// Defaults returns the realm's BaseURL.
+func (Keycloak) Defaults(p ProviderConfig) ProviderConfig {
+	if p.ServerURL == "" || p.Realm == "" {
+		return ProviderConfig{}
+	}
+
+	return ProviderConfig{BaseURL: strings.TrimRight(p.ServerURL, "/") + "/realms/" + p.Realm}
+}
+
+// Auth0 is an Auth0 tenant, whose issuer is its Domain. Auth0 registers
+// regular web applications with client_secret_post.
+type Auth0 struct{}
+
+// Defaults returns the tenant's BaseURL and token auth method.
+func (Auth0) Defaults(p ProviderConfig) ProviderConfig {
+	defaults := ProviderConfig{TokenAuthMethod: "client_secret_post"}
+	if p.Domain != "" {
+		defaults.BaseURL = domainURL(p.Domain)
+	}
+
+	return defaults
+}
+
+// Okta is an Okta org, whose issuer is its Domain, or a custom
+// authorization server in it, {Domain}/oauth2/{AuthServer}.
+type Okta struct{}
+
+// Defaults returns the authorization server's BaseURL.
+func (Okta) Defaults(p ProviderConfig) ProviderConfig {
+	if p.Domain == "" {
+		return ProviderConfig{}
+	}
+	base := domainURL(p.Domain)
+	if p.AuthServer != "" {
+		base += "/oauth2/" + p.AuthServer
+	}
+
+	return ProviderConfig{BaseURL: base}
+}
+
+// Google is Google's accounts.google.com.
+type Google struct{}
+
+// Defaults returns Google's BaseURL.
+func (Google) Defaults(ProviderConfig) ProviderConfig {
+	return ProviderConfig{BaseURL: "https://accounts.google.com"}
+}
+
+var scheme = regexp.MustCompile(`(?i)^https?://`)
+
+// domainURL is the https URL of a domain written with or without a scheme.
+func domainURL(domain string) string {
+	return "https://" + scheme.ReplaceAllString(strings.TrimRight(domain, "/"), "")
+}
+
+// withDefaults returns p with each setting it leaves unset taken from
+// defaults.
+func (p ProviderConfig) withDefaults(defaults ProviderConfig) ProviderConfig {
+	orSlice := func(set, fallback []string) []string {
+		if len(set) > 0 {
+			return set
+		}
+
+		return fallback
+	}
+	orDuration := func(set, fallback time.Duration) time.Duration { return cmp.Or(set, fallback) }
+
+	p.BaseURL = cmp.Or(p.BaseURL, defaults.BaseURL)
+	p.Issuer = cmp.Or(p.Issuer, defaults.Issuer)
+	if p.IssuerValidator == nil {
+		p.IssuerValidator = defaults.IssuerValidator
+	}
+	p.Tenant = cmp.Or(p.Tenant, defaults.Tenant)
+	p.ServerURL = cmp.Or(p.ServerURL, defaults.ServerURL)
+	p.Realm = cmp.Or(p.Realm, defaults.Realm)
+	p.Domain = cmp.Or(p.Domain, defaults.Domain)
+	p.AuthServer = cmp.Or(p.AuthServer, defaults.AuthServer)
+	p.ClientID = cmp.Or(p.ClientID, defaults.ClientID)
+	p.ClientSecret = cmp.Or(p.ClientSecret, defaults.ClientSecret)
+	p.RedirectURI = cmp.Or(p.RedirectURI, defaults.RedirectURI)
+	p.Scopes = orSlice(p.Scopes, defaults.Scopes)
+	p.SkipNonce = p.SkipNonce || defaults.SkipNonce
+	p.EmailClaims = orSlice(p.EmailClaims, defaults.EmailClaims)
+	if p.AcceptEmail == nil {
+		p.AcceptEmail = defaults.AcceptEmail
+	}
+	p.RequireEmail = p.RequireEmail || defaults.RequireEmail
+	p.UserInfo = cmp.Or(p.UserInfo, defaults.UserInfo)
+	p.PostLogoutRedirectURI = cmp.Or(p.PostLogoutRedirectURI, defaults.PostLogoutRedirectURI)
+	p.SkipJWTVerification = p.SkipJWTVerification || defaults.SkipJWTVerification
+	p.JWTAlgorithm = orSlice(p.JWTAlgorithm, defaults.JWTAlgorithm)
+	p.TokenAuthMethod = cmp.Or(p.TokenAuthMethod, defaults.TokenAuthMethod)
+	p.JWTPublicKey = cmp.Or(p.JWTPublicKey, defaults.JWTPublicKey)
+	p.LogoutTokenReplayTTL = orDuration(p.LogoutTokenReplayTTL, defaults.LogoutTokenReplayTTL)
+	p.ClockSkew = orDuration(p.ClockSkew, defaults.ClockSkew)
+	p.CacheTTL = orDuration(p.CacheTTL, defaults.CacheTTL)
+	p.HTTPTimeout = orDuration(p.HTTPTimeout, defaults.HTTPTimeout)
+	p.HTTPConnectTimeout = orDuration(p.HTTPConnectTimeout, defaults.HTTPConnectTimeout)
+	p.Proxy = cmp.Or(p.Proxy, defaults.Proxy)
+	if p.HTTPClient == nil {
+		p.HTTPClient = defaults.HTTPClient
+	}
+	p.SkipSocialProvider = p.SkipSocialProvider || defaults.SkipSocialProvider
+
+	return p
+}

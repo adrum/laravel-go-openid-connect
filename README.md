@@ -46,7 +46,9 @@ ACME_CLIENT_SECRET=
 | --- | --- | --- |
 | `OIDC_PROVIDERS` | none | Provider names, separated by commas |
 | `OIDC_LEEWAY` | `0` | The default `{PROVIDER}_CLOCK_SKEW` |
-| `{PROVIDER}_BASE_URL` | required | The issuer's URL; discovery is `{base_url}/.well-known/openid-configuration`. https is required, except for loopback hosts (`localhost`, `127.0.0.1`, `::1`, `*.localhost`). |
+| `{PROVIDER}_PROVIDER` | none | The provider's kind, which derives settings (see [Built-in providers](#built-in-providers)) |
+| `{PROVIDER}_SERVER_URL`, `{PROVIDER}_REALM`, `{PROVIDER}_DOMAIN`, `{PROVIDER}_AUTH_SERVER` | none | What the kind builds the base URL from |
+| `{PROVIDER}_BASE_URL` | required unless the kind derives it | The issuer's URL; discovery is `{base_url}/.well-known/openid-configuration`. https is required, except for loopback hosts (`localhost`, `127.0.0.1`, `::1`, `*.localhost`). |
 | `{PROVIDER}_ISSUER` | the discovery document's `issuer` | Overrides the `iss` claim tokens must have. Set alone, without a base URL, it's the base URL, as before `{PROVIDER}_BASE_URL` existed. |
 | `{PROVIDER}_CLIENT_ID`, `{PROVIDER}_CLIENT_SECRET` | none | Without a client ID, logins fail with `social.ErrNotConfigured`. Without a secret, the client is public and relies on PKCE. |
 | `{PROVIDER}_REDIRECT_URI` | `/auth/{provider}/callback` | A path resolves against `APP_URL` |
@@ -83,6 +85,45 @@ oidc.New(func(cfg *oidc.Config) {
 ```
 
 `Config` also holds how soon an unknown key may fetch the keys again (30 seconds), and the session store back-channel logout destroys sessions in. For mutual TLS, a private CA or other transport needs, set an `*http.Client` as `ProviderConfig.HTTPClient`, or `Config.HTTPClient` for every provider; it replaces the timeouts and proxy.
+
+### Built-in providers
+
+`{PROVIDER}_PROVIDER` picks the provider's kind, which knows the URL shape of its identity provider, so you set a realm or domain instead of the base URL. Anything you set yourself wins over what the kind derives:
+
+| Kind | Reads | Derives |
+| --- | --- | --- |
+| `keycloak` | `SERVER_URL`, `REALM` | the base URL `{server_url}/realms/{realm}` |
+| `auth0` | `DOMAIN` | the base URL, and `client_secret_post` token authentication |
+| `okta` | `DOMAIN`, `AUTH_SERVER` | the base URL, with `/oauth2/{auth_server}` when named |
+| `google` | nothing | the base URL `https://accounts.google.com` |
+
+```ini
+OIDC_PROVIDERS=keycloak
+
+KEYCLOAK_PROVIDER=keycloak
+KEYCLOAK_SERVER_URL=https://id.example.com
+KEYCLOAK_REALM=acme
+KEYCLOAK_CLIENT_ID=
+KEYCLOAK_CLIENT_SECRET=
+```
+
+For any other provider, leave out `{PROVIDER}_PROVIDER` and set `{PROVIDER}_BASE_URL`. The names `google`, `github` and `microsoft` are social login's, so name a provider of the `google` kind something else, such as `gmail`.
+
+To encode a provider of your own shape, add an `oidc.Kind` to `Config.Kinds` and name it in `{PROVIDER}_PROVIDER`. Its `Defaults` returns the settings a provider's config implies:
+
+```go
+oidc.New(func(cfg *oidc.Config) {
+	cfg.Kinds["mycorp"] = oidc.KindFunc(func(p oidc.ProviderConfig) oidc.ProviderConfig {
+		return oidc.ProviderConfig{
+			BaseURL:   "https://sso.mycorp.example/tenants/" + cmp.Or(p.Tenant, "default"),
+			Scopes:    []string{"openid", "email", "mycorp:roles"},
+			ClockSkew: 30 * time.Second,
+		}
+	})
+})
+```
+
+Besides settings, a kind may set an `IssuerValidator`, `AcceptEmail` to skip email claim values that aren't email addresses, and the other hooks of `ProviderConfig`. The built-in kinds, such as `oidc.Keycloak`, are the examples.
 
 ## Usage
 

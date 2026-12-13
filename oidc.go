@@ -102,7 +102,9 @@ func (o *OpenIDConnect) Register(app *laravel.Registrar) error {
 		change(&cfg)
 	}
 	cfg.defaults()
-	cfg.resolve()
+	if err := cfg.resolve(); err != nil {
+		return err
+	}
 	if err := cfg.validate(); err != nil {
 		return err
 	}
@@ -220,6 +222,9 @@ func startSessionStore(m *laravel.Middleware) session.Store {
 func (c *Config) defaults() {
 	if c.Providers == nil {
 		c.Providers = map[social.Provider]ProviderConfig{}
+	}
+	if c.Kinds == nil {
+		c.Kinds = Kinds()
 	}
 	if c.DiscoveryTimeout <= 0 {
 		c.DiscoveryTimeout = 10 * time.Second

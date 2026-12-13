@@ -40,7 +40,9 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.resolve()
+	if err := cfg.resolve(); err != nil {
+		t.Fatal(err)
+	}
 
 	acme := cfg.Providers["acme-id"]
 	if acme.BaseURL != "https://id.example.com" || acme.Issuer != "https://issuer.example.com" || acme.ClientID != "acme-client" || acme.ClientSecret != "acme-secret" ||
@@ -92,7 +94,9 @@ func TestAProviderWithoutABaseURLStopsTheApplication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.resolve()
+	if err := cfg.resolve(); err != nil {
+		t.Fatal(err)
+	}
 	if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), "set ACME_BASE_URL") {
 		t.Fatalf("the error is %v", err)
 	}
@@ -175,7 +179,9 @@ func TestZeroSettingsGetDefaults(t *testing.T) {
 		t.Fatalf("the settings are %+v", cfg)
 	}
 	cfg.Providers["acme"] = ProviderConfig{BaseURL: "https://id.test/", ClockSkew: -time.Second}
-	cfg.resolve()
+	if err := cfg.resolve(); err != nil {
+		t.Fatal(err)
+	}
 	if acme := cfg.Providers["acme"]; acme.BaseURL != "https://id.test" || acme.CacheTTL != time.Hour || acme.ClockSkew != 0 {
 		t.Fatalf("acme is %+v", acme)
 	}
