@@ -10,8 +10,8 @@ import (
 // A Kind knows the shape of one identity provider, so a provider of that
 // kind is configured with friendlier settings, such as a Keycloak realm,
 // instead of its base URL. [ProviderConfig.Provider] names the provider's
-// kind in [Config.Kinds]: keycloak, auth0, okta, or google, or one the
-// application adds:
+// kind in [Config.Kinds]: entra, keycloak, auth0, okta, or google, or one
+// the application adds:
 //
 //	oidc.New(func(cfg *oidc.Config) {
 //		cfg.Kinds["mycorp"] = oidc.KindFunc(func(p oidc.ProviderConfig) oidc.ProviderConfig {
@@ -39,10 +39,39 @@ func (f KindFunc) Defaults(p ProviderConfig) ProviderConfig {
 // gives them.
 func Kinds() map[string]Kind {
 	return map[string]Kind{
+		"entra":    Entra{},
 		"keycloak": Keycloak{},
 		"auth0":    Auth0{},
 		"okta":     Okta{},
 		"google":   Google{},
+	}
+}
+
+// Entra is Microsoft Entra ID. Its Tenant is a tenant ID, a verified domain,
+// or one of the multi-tenant common, organizations, and consumers, common
+// unless set. Entra multi-tenant issuers are templates, which
+// [EntraIssuerValidator] fills in with each token's tenant.
+//
+// The user's email comes from preferred_username, and only when it's an
+// email address, since that's a work or school account's UPN, whose domain
+// the tenant has verified. There's deliberately no fallback to the email
+// claim: any tenant's admin may set it to any address, which in a
+// multi-tenant app lets one tenant sign in as another's users (nOAuth). Set
+// EmailClaims to preferred_username and email to fall back anyway, such as
+// in a single-tenant app that trusts its own directory, and key accounts by
+// the profile's ID whatever the email's source.
+type Entra struct{}
+
+// Defaults returns the tenant's BaseURL, the Entra issuer validator, and
+// preferred_username as the email claim.
+func (Entra) Defaults(p ProviderConfig) ProviderConfig {
+	return ProviderConfig{
+		BaseURL:         "https://login.microsoftonline.com/" + cmp.Or(p.Tenant, "common") + "/v2.0",
+		IssuerValidator: EntraIssuerValidator{},
+		EmailClaims:     []string{"preferred_username"},
+		// preferred_username may also be a phone number or a plain
+		// username.
+		AcceptEmail: func(value string) bool { return strings.Contains(value, "@") },
 	}
 }
 

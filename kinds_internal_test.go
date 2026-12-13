@@ -16,6 +16,14 @@ func TestBuiltInKindsDeriveTheirSettings(t *testing.T) {
 		provider ProviderConfig
 		want     ProviderConfig
 	}{
+		"entra's common tenant": {
+			ProviderConfig{Provider: "entra"},
+			ProviderConfig{BaseURL: "https://login.microsoftonline.com/common/v2.0"},
+		},
+		"an entra tenant": {
+			ProviderConfig{Provider: "entra", Tenant: "contoso.onmicrosoft.com"},
+			ProviderConfig{BaseURL: "https://login.microsoftonline.com/contoso.onmicrosoft.com/v2.0"},
+		},
 		"keycloak": {
 			ProviderConfig{Provider: "keycloak", ServerURL: "https://id.example.com/", Realm: "acme"},
 			ProviderConfig{BaseURL: "https://id.example.com/realms/acme"},
@@ -63,7 +71,7 @@ func TestBuiltInKindsDeriveTheirSettings(t *testing.T) {
 
 func TestAnUnknownKindStopsTheApplication(t *testing.T) {
 	cfg := Config{Kinds: Kinds(), Providers: map[social.Provider]ProviderConfig{"acme": {Provider: "ping"}}}
-	if err := cfg.resolve(); err == nil || !strings.Contains(err.Error(), `kind "ping" isn't one of auth0, google, keycloak, okta`) {
+	if err := cfg.resolve(); err == nil || !strings.Contains(err.Error(), `kind "ping" isn't one of auth0, entra, google, keycloak, okta`) {
 		t.Fatalf("the error is %v", err)
 	}
 }
@@ -101,6 +109,38 @@ func TestKindsAreReadFromTheEnvironment(t *testing.T) {
 	// A kind may set what the environment leaves unset.
 	if ms := cfg.Providers["ms"]; ms.CacheTTL != time.Minute || ms.HTTPTimeout != time.Second || ms.HTTPConnectTimeout != 5*time.Second {
 		t.Fatalf("ms is %+v", ms)
+	}
+}
+
+func TestEntraReadsTheEmailFromItsUPNAlone(t *testing.T) {
+	cfg := Config{Kinds: Kinds(), Providers: map[social.Provider]ProviderConfig{"entra": {Provider: "entra"}}}
+	if err := cfg.resolve(); err != nil {
+		t.Fatal(err)
+	}
+	entra := cfg.Providers["entra"]
+	if _, ok := entra.IssuerValidator.(EntraIssuerValidator); !ok {
+		t.Fatalf("the issuer validator is %T", entra.IssuerValidator)
+	}
+	for name, test := range map[string]struct {
+		claims map[string]any
+		want   string
+	}{
+		"a UPN":                    {map[string]any{"preferred_username": "taylor@contoso.com", "email": "spoofed@fabrikam.com"}, "taylor@contoso.com"},
+		"a phone number and email": {map[string]any{"preferred_username": "+15555550100", "email": "spoofed@fabrikam.com"}, ""},
+		"only an email":            {map[string]any{"email": "spoofed@fabrikam.com"}, ""},
+	} {
+		if got, _ := entra.email(test.claims); got != test.want {
+			t.Errorf("%s: the email is %q, not %q", name, got, test.want)
+		}
+	}
+
+	// Falling back to email is an explicit choice, and still skips phone numbers.
+	cfg.Providers["entra"] = ProviderConfig{Provider: "entra", EmailClaims: []string{"preferred_username", "email"}}
+	if err := cfg.resolve(); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := cfg.Providers["entra"].email(map[string]any{"preferred_username": "+15555550100", "email": "taylor@contoso.com"}); got != "taylor@contoso.com" {
+		t.Fatalf("the email is %q", got)
 	}
 }
 

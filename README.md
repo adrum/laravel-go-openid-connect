@@ -47,7 +47,7 @@ ACME_CLIENT_SECRET=
 | `OIDC_PROVIDERS` | none | Provider names, separated by commas |
 | `OIDC_LEEWAY` | `0` | The default `{PROVIDER}_CLOCK_SKEW` |
 | `{PROVIDER}_PROVIDER` | none | The provider's kind, which derives settings (see [Built-in providers](#built-in-providers)) |
-| `{PROVIDER}_SERVER_URL`, `{PROVIDER}_REALM`, `{PROVIDER}_DOMAIN`, `{PROVIDER}_AUTH_SERVER` | none | What the kind builds the base URL from |
+| `{PROVIDER}_TENANT`, `{PROVIDER}_SERVER_URL`, `{PROVIDER}_REALM`, `{PROVIDER}_DOMAIN`, `{PROVIDER}_AUTH_SERVER` | none | What the kind builds the base URL from |
 | `{PROVIDER}_BASE_URL` | required unless the kind derives it | The issuer's URL; discovery is `{base_url}/.well-known/openid-configuration`. https is required, except for loopback hosts (`localhost`, `127.0.0.1`, `::1`, `*.localhost`). |
 | `{PROVIDER}_ISSUER` | the discovery document's `issuer` | Overrides the `iss` claim tokens must have. Set alone, without a base URL, it's the base URL, as before `{PROVIDER}_BASE_URL` existed. |
 | `{PROVIDER}_CLIENT_ID`, `{PROVIDER}_CLIENT_SECRET` | none | Without a client ID, logins fail with `social.ErrNotConfigured`. Without a secret, the client is public and relies on PKCE. |
@@ -92,6 +92,7 @@ oidc.New(func(cfg *oidc.Config) {
 
 | Kind | Reads | Derives |
 | --- | --- | --- |
+| `entra` | `TENANT` (default `common`) | the base URL, the multi-tenant issuer check (`oidc.EntraIssuerValidator`), and the email from `preferred_username` |
 | `keycloak` | `SERVER_URL`, `REALM` | the base URL `{server_url}/realms/{realm}` |
 | `auth0` | `DOMAIN` | the base URL, and `client_secret_post` token authentication |
 | `okta` | `DOMAIN`, `AUTH_SERVER` | the base URL, with `/oauth2/{auth_server}` when named |
@@ -106,6 +107,12 @@ KEYCLOAK_REALM=acme
 KEYCLOAK_CLIENT_ID=
 KEYCLOAK_CLIENT_SECRET=
 ```
+
+#### Entra and email
+
+Entra's `email` claim is the directory's contact address, which any tenant's admin can set to any address without verifying the domain. In a multi-tenant app, trusting it lets one tenant sign in as another's users ([nOAuth](https://www.descope.com/blog/post/noauth)). The login's identity is in `preferred_username` instead, a work or school account's UPN, whose domain the tenant has verified. So the `entra` kind reads the email from `preferred_username` alone, skipping values that aren't email addresses (it may be a phone number), and doesn't fall back to `email`. To fall back anyway, such as in a single-tenant app trusting its own directory, set `{PROVIDER}_EMAIL_CLAIMS=preferred_username,email`.
+
+Whatever its source, treat the email as display data, and key accounts by the profile's `ID` (`sub`).
 
 For any other provider, leave out `{PROVIDER}_PROVIDER` and set `{PROVIDER}_BASE_URL`. The names `google`, `github` and `microsoft` are social login's, so name a provider of the `google` kind something else, such as `gmail`.
 

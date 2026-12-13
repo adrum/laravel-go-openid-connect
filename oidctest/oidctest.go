@@ -424,7 +424,8 @@ func (p *Provider) callbackFrom(browser Browser, redirectPath string, answer fun
 }
 
 // Authorize answers an authorization request as the provider does when
-// [Provider.User] approves it, and returns the callback URL with the code.
+// [Provider.User] approves it, and returns the callback URL with the code,
+// and the iss unless the discovery document says it isn't sent.
 // It returns an error for a request the provider would refuse: another
 // client, no redirect_uri or openid scope, or no S256 code challenge unless
 // [WithPKCEOptional].
@@ -445,9 +446,13 @@ func (p *Provider) Authorize(authorizeURL string) (string, error) {
 		user:        p.user,
 		authTime:    p.now(),
 	}
+	params := url.Values{"code": {code}}
+	if p.sendsIss() {
+		params.Set("iss", p.Issuer)
+	}
 	p.mu.Unlock()
 
-	return callback(query, url.Values{"code": {code}, "iss": {p.Issuer}}), nil
+	return callback(query, params), nil
 }
 
 // Deny answers an authorization request as the provider does when the user
@@ -458,7 +463,14 @@ func (p *Provider) Deny(authorizeURL string) (string, error) {
 		return "", err
 	}
 
-	return callback(query, url.Values{"error": {"access_denied"}, "iss": {p.Issuer}}), nil
+	params := url.Values{"error": {"access_denied"}}
+	p.mu.Lock()
+	if p.sendsIss() {
+		params.Set("iss", p.Issuer)
+	}
+	p.mu.Unlock()
+
+	return callback(query, params), nil
 }
 
 func (p *Provider) authorizationRequest(authorizeURL string) (url.Values, error) {
@@ -559,6 +571,12 @@ func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	writeJSON(w, http.StatusOK, p.document())
+}
+
+// document is the discovery document, after the test's changes. p.mu must
+// be held.
+func (p *Provider) document() map[string]any {
 	document := map[string]any{
 		"issuer":                                         p.Issuer,
 		"authorization_endpoint":                         p.Issuer + "/authorize",
@@ -580,7 +598,14 @@ func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 	for _, change := range p.discoveryHooks {
 		change(document)
 	}
-	writeJSON(w, http.StatusOK, document)
+
+	return document
+}
+
+// sendsIss reports whether the discovery document says callbacks carry the
+// iss parameter (RFC 9207). p.mu must be held.
+func (p *Provider) sendsIss() bool {
+	return p.document()["authorization_response_iss_parameter_supported"] == true
 }
 
 func (p *Provider) jwks(w http.ResponseWriter, _ *http.Request) {
