@@ -322,13 +322,27 @@ func CallbackWith(r *web.Request, provider social.Provider, options CallbackOpti
 		TokenResponse: issued.raw,
 	}
 
+	if mapLogin := issuer.config.MapLogin; mapLogin != nil {
+		if err := mapLogin(login); err != nil {
+			var webError *web.Error
+			var providerError *social.ProviderError
+			if errors.As(err, &webError) || errors.As(err, &providerError) {
+				return nil, err
+			}
+
+			return nil, issuer.error("%v", err)
+		}
+	}
+
 	if r.HasSession() {
 		r.Session().Put(loginKey, sessionLogin{
 			Provider: provider,
-			Subject:  profile.ID,
-			SID:      login.SID,
-			IDToken:  login.IDToken,
-			At:       now.Unix(),
+			// Back-channel logout names the user by sub, whatever the
+			// profile's ID.
+			Subject: text(claims, "sub"),
+			SID:     login.SID,
+			IDToken: login.IDToken,
+			At:      now.Unix(),
 		})
 	}
 

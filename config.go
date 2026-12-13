@@ -106,6 +106,9 @@ type ProviderConfig struct {
 	// scope. openid is always asked for. {PROVIDER}_SCOPES sets them,
 	// separated by whitespace or commas.
 	Scopes []string
+	// ExtraScopes are asked for on every login besides Scopes, even when
+	// Scopes replace the defaults, for a scope the provider can't do without.
+	ExtraScopes []string
 	// SkipNonce sends no nonce with logins, so their callbacks check none.
 	// {PROVIDER}_USE_NONCE=false sets it.
 	SkipNonce bool
@@ -130,6 +133,11 @@ type ProviderConfig struct {
 	// against APP_URL, and the URL must be registered with the provider.
 	// {PROVIDER}_POST_LOGOUT_REDIRECT_URI sets it.
 	PostLogoutRedirectURI string
+	// MapLogin changes a login once its claims are verified and mapped,
+	// before [Callback] returns it, such as to take the profile's ID from
+	// another claim. An error refuses the login, as a [*social.ProviderError]
+	// unless it's a [*web.Error].
+	MapLogin func(login *Login) error
 	// SkipJWTVerification leaves out the check of ID tokens' signatures,
 	// for the rare provider that can't serve its keys. Every claim is still
 	// checked, and the token comes straight from the token endpoint over
@@ -221,13 +229,14 @@ func parseUserInfoMode(value string) (UserInfoMode, error) {
 }
 
 // scopes returns the scopes every login asks for: Scopes, or the defaults,
-// with openid first.
+// with openid first, and ExtraScopes.
 func (p ProviderConfig) scopes() []string {
-	if len(p.Scopes) == 0 {
-		return slices.Clone(DefaultScopes)
+	scopes := slices.Clone(DefaultScopes)
+	if len(p.Scopes) > 0 {
+		scopes = addScopes([]string{"openid"}, p.Scopes)
 	}
 
-	return addScopes([]string{"openid"}, p.Scopes)
+	return addScopes(scopes, p.ExtraScopes)
 }
 
 // addScopes appends the scopes in more that scopes lacks.

@@ -2,7 +2,10 @@ package oidc
 
 import (
 	"cmp"
+	"errors"
+	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -10,8 +13,8 @@ import (
 // A Kind knows the shape of one identity provider, so a provider of that
 // kind is configured with friendlier settings, such as a Keycloak realm,
 // instead of its base URL. [ProviderConfig.Provider] names the provider's
-// kind in [Config.Kinds]: entra, keycloak, auth0, okta, or google, or one
-// the application adds:
+// kind in [Config.Kinds]: entra, keycloak, auth0, okta, google, or
+// telegram, or one the application adds:
 //
 //	oidc.New(func(cfg *oidc.Config) {
 //		cfg.Kinds["mycorp"] = oidc.KindFunc(func(p oidc.ProviderConfig) oidc.ProviderConfig {
@@ -44,6 +47,7 @@ func Kinds() map[string]Kind {
 		"auth0":    Auth0{},
 		"okta":     Okta{},
 		"google":   Google{},
+		"telegram": Telegram{},
 	}
 }
 
@@ -126,6 +130,52 @@ func (Google) Defaults(ProviderConfig) ProviderConfig {
 	return ProviderConfig{BaseURL: "https://accounts.google.com"}
 }
 
+// Telegram is Telegram Login. Telegram has no email scope, so logins ask
+// for openid and profile, and always profile, since that's what brings the
+// numeric user id that bots and Mini Apps know, the id claim. The profile's
+// ID is that id, while the opaque sub stays in its Raw claims. Telegram
+// serves no user info, as every claim is in the ID token.
+//
+// Telegram leaves the id out of tokens signed with EdDSA or ES256K, so keep
+// the bot's signing algorithm at RS256 or ES256. Its ID tokens are valid for
+// only 30 seconds, so keep the server's clock in sync or set a ClockSkew.
+type Telegram struct{}
+
+// Defaults returns Telegram's BaseURL, scopes, and user mapping.
+func (Telegram) Defaults(ProviderConfig) ProviderConfig {
+	return ProviderConfig{
+		BaseURL:     "https://oauth.telegram.org",
+		Scopes:      []string{"openid", "profile"},
+		ExtraScopes: []string{"profile"},
+		UserInfo:    UserInfoNever,
+		MapLogin:    telegramLogin,
+	}
+}
+
+// telegramLogin takes the profile's ID from the token's id claim, and
+// refuses a token without one rather than keying the user by sub.
+func telegramLogin(login *Login) error {
+	var id string
+	switch value := login.Claims["id"].(type) {
+	case float64:
+		if value >= 0 && value == math.Trunc(value) && value < 1<<53 {
+			id = strconv.FormatFloat(value, 'f', -1, 64)
+		}
+	case string:
+		if digits.MatchString(value) {
+			id = value
+		}
+	}
+	if id == "" {
+		return errors.New("the ID token has no Telegram user id: it needs the profile scope and a bot signing its ID tokens with RS256 or ES256, since Telegram leaves it out of EdDSA and ES256K tokens")
+	}
+	login.Profile.ID = id
+
+	return nil
+}
+
+var digits = regexp.MustCompile(`^[0-9]+$`)
+
 var scheme = regexp.MustCompile(`(?i)^https?://`)
 
 // domainURL is the https URL of a domain written with or without a scheme.
@@ -159,6 +209,7 @@ func (p ProviderConfig) withDefaults(defaults ProviderConfig) ProviderConfig {
 	p.ClientSecret = cmp.Or(p.ClientSecret, defaults.ClientSecret)
 	p.RedirectURI = cmp.Or(p.RedirectURI, defaults.RedirectURI)
 	p.Scopes = orSlice(p.Scopes, defaults.Scopes)
+	p.ExtraScopes = orSlice(p.ExtraScopes, defaults.ExtraScopes)
 	p.SkipNonce = p.SkipNonce || defaults.SkipNonce
 	p.EmailClaims = orSlice(p.EmailClaims, defaults.EmailClaims)
 	if p.AcceptEmail == nil {
@@ -166,6 +217,9 @@ func (p ProviderConfig) withDefaults(defaults ProviderConfig) ProviderConfig {
 	}
 	p.RequireEmail = p.RequireEmail || defaults.RequireEmail
 	p.UserInfo = cmp.Or(p.UserInfo, defaults.UserInfo)
+	if p.MapLogin == nil {
+		p.MapLogin = defaults.MapLogin
+	}
 	p.PostLogoutRedirectURI = cmp.Or(p.PostLogoutRedirectURI, defaults.PostLogoutRedirectURI)
 	p.SkipJWTVerification = p.SkipJWTVerification || defaults.SkipJWTVerification
 	p.JWTAlgorithm = orSlice(p.JWTAlgorithm, defaults.JWTAlgorithm)

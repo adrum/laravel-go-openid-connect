@@ -97,6 +97,7 @@ oidc.New(func(cfg *oidc.Config) {
 | `auth0` | `DOMAIN` | the base URL, and `client_secret_post` token authentication |
 | `okta` | `DOMAIN`, `AUTH_SERVER` | the base URL, with `/oauth2/{auth_server}` when named |
 | `google` | nothing | the base URL `https://accounts.google.com` |
+| `telegram` | nothing | the base URL `https://oauth.telegram.org`, the scopes `openid profile`, the user's ID from the `id` claim, and no user info call |
 
 ```ini
 OIDC_PROVIDERS=keycloak
@@ -114,6 +115,10 @@ Entra's `email` claim is the directory's contact address, which any tenant's adm
 
 Whatever its source, treat the email as display data, and key accounts by the profile's `ID` (`sub`).
 
+#### Telegram
+
+To get Telegram's client ID and secret, open [@BotFather](https://t.me/BotFather)'s mini app, pick the bot, then Login Widget, and add the redirect URL to its Allowed URLs; see [Telegram Login](https://core.telegram.org/bots/telegram-login). The profile's `ID` is the numeric Telegram user ID that bots and Mini Apps know; the OpenID Connect `sub` is a different, opaque value, which stays in `Raw`. That ID comes with the `profile` scope, so `profile` is always asked for, and for the same reason the bot's signing algorithm (Login Widget → Advanced) must stay RS256 or ES256: Telegram leaves the ID out of EdDSA and ES256K tokens. Telegram's ID tokens are valid for only 30 seconds, so keep the server's clock in sync or set `{PROVIDER}_CLOCK_SKEW`.
+
 For any other provider, leave out `{PROVIDER}_PROVIDER` and set `{PROVIDER}_BASE_URL`. The names `google`, `github` and `microsoft` are social login's, so name a provider of the `google` kind something else, such as `gmail`.
 
 To encode a provider of your own shape, add an `oidc.Kind` to `Config.Kinds` and name it in `{PROVIDER}_PROVIDER`. Its `Defaults` returns the settings a provider's config implies:
@@ -130,7 +135,7 @@ oidc.New(func(cfg *oidc.Config) {
 })
 ```
 
-Besides settings, a kind may set an `IssuerValidator`, `AcceptEmail` to skip email claim values that aren't email addresses, and the other hooks of `ProviderConfig`. The built-in kinds, such as `oidc.Keycloak`, are the examples.
+Besides settings, a kind may set an `IssuerValidator`, `AcceptEmail` to skip email claim values that aren't email addresses, `ExtraScopes` that are always asked for, and `MapLogin` to change the login once its claims are verified, such as to take the profile's ID from another claim. The built-in kinds, such as `oidc.Keycloak`, are the examples.
 
 ## Usage
 
