@@ -303,13 +303,17 @@ func (i *Issuer) fetchKeys(ctx context.Context) ([]*signingKey, error) {
 }
 
 // verify decodes a compact JWS from the provider and checks its signature.
-func (i *Issuer) verify(ctx context.Context, token string) (*jws, error) {
+// When allowed isn't nil, the token's alg must be one of them.
+func (i *Issuer) verify(ctx context.Context, token string, allowed []string) (*jws, error) {
 	decoded, err := decodeJWS(token)
 	if err != nil {
 		return nil, err
 	}
 	if _, ok := algorithmsByName[decoded.header.Alg]; !ok {
 		return nil, fmt.Errorf("is signed with %q, which isn't accepted", decoded.header.Alg)
+	}
+	if allowed != nil && !slices.Contains(allowed, decoded.header.Alg) {
+		return nil, fmt.Errorf("is signed with %q, which isn't allowed: expected one of %v", decoded.header.Alg, allowed)
 	}
 	key, err := i.key(ctx, decoded.header.Kid, decoded.header.Alg)
 	if err != nil {
@@ -320,6 +324,23 @@ func (i *Issuer) verify(ctx context.Context, token string) (*jws, error) {
 	}
 
 	return decoded, nil
+}
+
+// algorithms are the algorithms the provider's ID tokens and logout tokens
+// may be signed with: [ProviderConfig.JWTAlgorithm], else what the discovery
+// document advertises, else RS256. The token's alg is only ever checked
+// against them, never trusted to choose how it's verified.
+func (i *Issuer) algorithms(metadata *Metadata) []string {
+	algorithms := i.config.JWTAlgorithm
+	if len(algorithms) == 0 {
+		algorithms = metadata.IDTokenSigningAlgValuesSupported
+	}
+	algorithms = slices.DeleteFunc(slices.Clone(algorithms), func(alg string) bool { return alg == "" || strings.EqualFold(alg, "none") })
+	if len(algorithms) == 0 {
+		return []string{"RS256"}
+	}
+
+	return algorithms
 }
 
 // expectedIssuer is the iss claim the provider's tokens must have:

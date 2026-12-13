@@ -97,6 +97,12 @@ type ProviderConfig struct {
 	// against APP_URL, and the URL must be registered with the provider.
 	// {PROVIDER}_POST_LOGOUT_REDIRECT_URI sets it.
 	PostLogoutRedirectURI string
+	// JWTAlgorithm pins the algorithms the provider's ID tokens and logout
+	// tokens may be signed with, such as RS256. When empty, they're what the
+	// discovery document advertises, or RS256. "none" and the HMAC
+	// algorithms are never accepted. {PROVIDER}_JWT_ALGORITHM sets them,
+	// separated by whitespace or commas.
+	JWTAlgorithm []string
 	// TokenAuthMethod is how the client authenticates at the token
 	// endpoint: client_secret_basic or client_secret_post. When empty, the
 	// first of those the provider advertises is used, preferring basic.
@@ -194,6 +200,7 @@ func configFromEnv(env *config.Env) (Config, error) {
 			SkipUserInfo:          !env.Bool(prefix+"_USER_INFO", true),
 			PostLogoutRedirectURI: env.String(prefix+"_POST_LOGOUT_REDIRECT_URI", ""),
 			TokenAuthMethod:       env.String(prefix+"_TOKEN_AUTH_METHOD", ""),
+			JWTAlgorithm:          splitList(env.String(prefix+"_JWT_ALGORITHM", "")),
 			JWTPublicKey:          env.String(prefix+"_JWT_PUBLIC_KEY", env.String(prefix+"_PUBLIC_KEY", "")),
 			SkipSocialProvider:    !env.Bool(prefix+"_SOCIAL_PROVIDER", true),
 			ClockSkew:             env.Value(prefix+"_CLOCK_SKEW", leeway, parseSeconds),
@@ -252,6 +259,11 @@ func (c *Config) validate() error {
 		}
 		if err := checkBaseURL(provider.BaseURL); err != nil {
 			return fmt.Errorf("the %s provider's base URL %v", name, err)
+		}
+		for _, alg := range provider.JWTAlgorithm {
+			if _, ok := algorithmsByName[alg]; !ok {
+				return fmt.Errorf("the %s provider's JWT algorithm %q isn't supported: use RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512, or EdDSA", name, alg)
+			}
 		}
 		if provider.Proxy != "" {
 			if u, err := url.Parse(provider.Proxy); err != nil || u.Host == "" {

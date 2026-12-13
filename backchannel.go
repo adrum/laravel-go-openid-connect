@@ -104,7 +104,7 @@ func (i *Issuer) verifyLogoutToken(ctx context.Context, token string) (*Backchan
 		return nil, "", errors.New("couldn't be checked: the provider couldn't be discovered")
 	}
 
-	verified, err := i.verify(ctx, token)
+	verified, err := i.verify(ctx, token, i.algorithms(metadata))
 	if err != nil {
 		return nil, "", err
 	}

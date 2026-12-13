@@ -416,7 +416,7 @@ func oauthError(body []byte) string {
 func (i *Issuer) verifyIDToken(ctx context.Context, metadata *Metadata, issued *tokens, login pendingLogin) (map[string]any, error) {
 	invalid := func(err error) error { return i.error("the ID token %v", err) }
 
-	token, err := i.verify(ctx, issued.IDToken)
+	token, err := i.verify(ctx, issued.IDToken, i.algorithms(metadata))
 	if err != nil {
 		return nil, invalid(err)
 	}
@@ -468,7 +468,7 @@ func (i *Issuer) userInfo(ctx context.Context, metadata *Metadata, accessToken s
 
 	var claims map[string]any
 	if mediaType, _, _ := mime.ParseMediaType(header.Get("Content-Type")); mediaType == "application/jwt" {
-		token, err := i.verify(ctx, strings.TrimSpace(string(body)))
+		token, err := i.verify(ctx, strings.TrimSpace(string(body)), nil)
 		if err != nil {
 			return nil, i.error("the user info %v", err)
 		}

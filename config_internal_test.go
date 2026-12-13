@@ -28,6 +28,7 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 		"ACME_ID_SCOPES":                   "roles,\topenid groups",
 		"ACME_ID_POST_LOGOUT_REDIRECT_URI": "/goodbye",
 		"ACME_ID_TOKEN_AUTH_METHOD":        "client_secret_post",
+		"ACME_ID_JWT_ALGORITHM":            "RS256, ES256",
 		"OKTA_ISSUER":                      "https://example.okta.com",
 		"OKTA_USER_INFO":                   "false",
 		"OKTA_SOCIAL_PROVIDER":             "false",
@@ -55,6 +56,9 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 	}
 	if acme.ClockSkew != 2500*time.Millisecond || acme.CacheTTL != 10*time.Minute {
 		t.Fatalf("acme-id's clock skew is %v and cache TTL %v", acme.ClockSkew, acme.CacheTTL)
+	}
+	if !slices.Equal(acme.JWTAlgorithm, []string{"RS256", "ES256"}) {
+		t.Fatalf("acme-id's algorithms are %v", acme.JWTAlgorithm)
 	}
 	if acme.HTTPTimeout != 3*time.Second || acme.HTTPConnectTimeout != 500*time.Millisecond || acme.Proxy != "http://proxy.internal:3128" {
 		t.Fatalf("acme-id's HTTP settings are %+v", acme)
@@ -118,6 +122,7 @@ func TestInvalidSettingsStopTheApplication(t *testing.T) {
 		"no base URL":          {"acme", ProviderConfig{}, "has no BaseURL"},
 		"an http base URL":     {"acme", ProviderConfig{BaseURL: "http://id.test"}, "must use https"},
 		"a base URL not a URL": {"acme", ProviderConfig{BaseURL: "id.test"}, "isn't a URL"},
+		"an HMAC algorithm":    {"acme", ProviderConfig{BaseURL: "https://id.test", JWTAlgorithm: []string{"RS256", "HS256"}}, `algorithm "HS256" isn't supported`},
 		"a proxy not a URL":    {"acme", ProviderConfig{BaseURL: "https://id.test", Proxy: "proxy"}, "proxy"},
 		"another auth method":  {"acme", ProviderConfig{BaseURL: "https://id.test", TokenAuthMethod: "private_key_jwt"}, "token auth method"},
 		"a public key not PEM": {"acme", ProviderConfig{BaseURL: "https://id.test", JWTPublicKey: "secret"}, "public key"},

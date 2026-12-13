@@ -161,7 +161,7 @@ func TestIDTokensThatFailACheckAreRefused(t *testing.T) {
 		"another access token's hash": {claims: func(c map[string]any) { c["at_hash"] = "AAAAAAAAAAAAAAAAAAAAAA" }, reason: "at_hash"},
 		"the alg none":                {header: func(h map[string]any) { h["alg"] = "none" }, reason: `"none", which isn't accepted`},
 		"an HMAC alg":                 {header: func(h map[string]any) { h["alg"] = "HS256" }, reason: `"HS256", which isn't accepted`},
-		"an alg its key can't verify": {header: func(h map[string]any) { h["alg"] = "ES256" }, reason: "doesn't publish"},
+		"an alg not advertised":       {header: func(h map[string]any) { h["alg"] = "ES256" }, reason: `"ES256", which isn't allowed`},
 		"an unknown key":              {header: func(h map[string]any) { h["kid"] = "unknown" }, reason: `the key "unknown", which the provider doesn't publish`},
 		"a critical extension":        {header: func(h map[string]any) { h["crit"] = []any{"exp"} }, reason: "extensions"},
 		"a corrupted signature": {token: func(token string) string {
@@ -206,6 +206,32 @@ func flip(s string) string {
 	}
 
 	return "AAAA"
+}
+
+func TestTheAlgorithmsCanBePinned(t *testing.T) {
+	provider := oidctest.New(t, oidctest.WithAlgorithm("ES256"))
+	app := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_JWT_ALGORITHM": "RS256"}))
+
+	assertProviderError(t, app.login(), `"ES256", which isn't allowed: expected one of [RS256]`)
+
+	pinned := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_JWT_ALGORITHM": "RS256,ES256"}))
+	pinned.login().AssertOK()
+}
+
+func TestAnAlgorithmTheKeyCantVerifyIsRefused(t *testing.T) {
+	provider := oidctest.New(t)
+	provider.ChangeIDTokenHeaders(func(h map[string]any) { h["alg"] = "ES256" })
+	app := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_JWT_ALGORITHM": "RS256 ES256"}))
+
+	assertProviderError(t, app.login(), "doesn't publish")
+}
+
+func TestRS256IsTheOnlyAlgorithmWhenNoneIsAdvertised(t *testing.T) {
+	provider := oidctest.New(t, oidctest.WithAlgorithm("ES256"))
+	provider.ChangeDiscovery(func(d map[string]any) { d["id_token_signing_alg_values_supported"] = []string{"none"} })
+	app := newApp(t, provider, nil)
+
+	assertProviderError(t, app.login(), "expected one of [RS256]")
 }
 
 func TestTheClockMayDriftByTheLeeway(t *testing.T) {

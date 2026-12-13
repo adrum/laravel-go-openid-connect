@@ -4,7 +4,7 @@ An OpenID Connect client (relying party) for [Laravel for Go](https://go.laravel
 
 - Discovery from `{base_url}/.well-known/openid-configuration`, cached with the keys and refreshed hourly
 - The authorization code flow with `state`, PKCE (`S256`) and a `nonce`, all kept in the session
-- ID tokens verified against the provider's JWKS: RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512 and EdDSA, with keys fetched again when the provider rotates them
+- ID tokens verified against the provider's JWKS: RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512 and EdDSA, checked against an allow list rather than chosen by the token, with keys fetched again when the provider rotates them
 - ID token checks: `iss`, `aud`, `azp`, `exp`, `iat`, `nbf` (with leeway), `nonce`, `at_hash`, and `auth_time` when you ask for a `max_age`
 - User info claims merged into the profile when their `sub` matches the ID token's, signed (`application/jwt`) or not
 - RP-initiated logout through the provider's end session endpoint, with the login's ID token as `id_token_hint`
@@ -54,6 +54,7 @@ ACME_CLIENT_SECRET=
 | `{PROVIDER}_USER_INFO` | `true` | Merge the user info endpoint's claims into the profile |
 | `{PROVIDER}_POST_LOGOUT_REDIRECT_URI` | none | Where the provider sends users after logout |
 | `{PROVIDER}_TOKEN_AUTH_METHOD` | what the provider advertises, preferring basic | `client_secret_basic` or `client_secret_post` |
+| `{PROVIDER}_JWT_ALGORITHM` | what discovery advertises, else `RS256` | Pins the algorithms ID tokens and logout tokens may be signed with, such as `RS256` or `RS256,ES256` |
 | `{PROVIDER}_JWT_PUBLIC_KEY` | none | A PEM public key or certificate that verifies tokens instead of the provider's JWKS. `\n` may be written out. `{PROVIDER}_PUBLIC_KEY` also works. |
 | `{PROVIDER}_CLOCK_SKEW` | `OIDC_LEEWAY` | Seconds the provider's clock may drift from yours, for `exp`, `nbf`, `iat` and `auth_time` |
 | `{PROVIDER}_CACHE_TTL` | `3600` | Seconds the discovery document and the keys are kept |
