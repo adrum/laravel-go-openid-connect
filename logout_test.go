@@ -2,6 +2,7 @@ package oidc_test
 
 import (
 	"net/url"
+	"strings"
 	"testing"
 
 	"go.laravel.com/laraveltest"
@@ -120,5 +121,28 @@ func TestRevokeFailsWhenTheProviderRefuses(t *testing.T) {
 
 	if err := oidc.Revoke(app.Context(), "acme", "token", ""); err == nil {
 		t.Fatal("Revoke succeeded with the wrong secret")
+	}
+}
+
+func TestRefreshTradesARefreshTokenForNewTokens(t *testing.T) {
+	provider := oidctest.New(t)
+	app := newApp(t, provider, nil)
+	refresh := jsonString(t, app.login().AssertOK().Body, "refresh_token")
+
+	refreshed, err := oidc.Refresh(app.Context(), "acme", refresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.Token.Access == "" || refreshed.Token.Refresh == "" || refreshed.Token.Refresh == refresh ||
+		refreshed.Token.ExpiresAt.IsZero() || refreshed.IDToken == "" || refreshed.Response["token_type"] != "Bearer" {
+		t.Fatalf("the refreshed tokens are %+v", refreshed)
+	}
+
+	// The provider rotated the refresh token.
+	if _, err := oidc.Refresh(app.Context(), "acme", refresh); err == nil || !strings.Contains(err.Error(), "invalid_grant") {
+		t.Fatalf("the used refresh token gave %v", err)
+	}
+	if _, err := oidc.Refresh(app.Context(), "nope", refresh); err == nil {
+		t.Fatal("an unknown provider refreshed")
 	}
 }

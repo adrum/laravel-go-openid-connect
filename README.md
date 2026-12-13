@@ -223,6 +223,17 @@ Each provider with a client ID is also added to social login under its name, so 
 
 Social login's providers have fixed endpoints, so the package discovers each provider when the application starts. A provider that can't be discovered then, or has no user info endpoint, is left out of social login with a warning until the application restarts; `oidc.Redirect` and `oidc.User` still work, since they discover the provider when they need it. Set `{PROVIDER}_SOCIAL_PROVIDER=false` to skip both. Social login sends the client secret in the form (`client_secret_post`).
 
+## Refreshing tokens
+
+`oidc.Refresh` trades a refresh token for new tokens at the provider's token endpoint:
+
+```go
+refreshed, err := oidc.Refresh(ctx, "acme", user.RefreshToken)
+// refreshed.Token (Access, Refresh, ExpiresAt, Scopes), refreshed.IDToken, refreshed.Response
+```
+
+Keep the old refresh token when `refreshed.Token.Refresh` is empty, since not every provider rotates them. The ID token a refresh returns isn't verified.
+
 ## Logout
 
 After a login through `oidc.User`, the session keeps the ID token. `oidc.Logout` sends the browser to the provider's end session endpoint with it as `id_token_hint`, along with `client_id` and `{PROVIDER}_POST_LOGOUT_REDIRECT_URI`. Build the response before logging the user out of your application, which empties the session:
@@ -270,7 +281,7 @@ If ending the sessions or a listener fails, the endpoint answers `400` and forge
 
 ## Testing
 
-`oidctest` is a fake provider on an `httptest` server, with discovery, JWKS, authorization, token, user info, end session and revocation endpoints. Point the application at it with its `Env`, and log in through your routes with `Login`:
+`oidctest` is a fake provider on an `httptest` server, with discovery, JWKS, authorization, token (refresh tokens included), user info, end session and revocation endpoints. Point the application at it with its `Env`, and log in through your routes with `Login`:
 
 ```go
 import "github.com/adrum/laravel-go-openid-connect/oidctest"

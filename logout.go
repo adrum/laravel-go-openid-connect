@@ -3,10 +3,12 @@ package oidc
 import (
 	"cmp"
 	"context"
+	"encoding/json/v2"
 	"maps"
 	"net/url"
 
 	"go.laravel.com/auth/social"
+	"go.laravel.com/date"
 	"go.laravel.com/inertia"
 	"go.laravel.com/urls"
 	"go.laravel.com/web"
@@ -99,6 +101,56 @@ func LogoutWith(r *web.Request, provider social.Provider, options LogoutOptions)
 	end.RawQuery = query.Encode()
 
 	return inertia.Location(end.String())
+}
+
+// Refreshed is what the provider's token endpoint returned for a refresh
+// token.
+type Refreshed struct {
+	// Token holds the new access token, its expiry and scopes, and the new
+	// refresh token when the provider rotates them; keep the old one when
+	// Refresh is empty.
+	Token social.Token
+	// IDToken is the new ID token, if the provider sent one. It isn't
+	// verified.
+	IDToken string
+	// Response is the token endpoint's whole response.
+	Response map[string]any
+}
+
+// Refresh trades a refresh token, such as the one in a login's
+// [social.Token], for new tokens at the provider's token endpoint:
+//
+//	refreshed, err := oidc.Refresh(ctx, "acme", user.RefreshToken)
+//
+// Refresh returns a [*social.ProviderError] when the provider refuses, and
+// an HTTP 404 error for an unknown provider.
+func Refresh(ctx context.Context, provider social.Provider, refreshToken string) (*Refreshed, error) {
+	issuer, err := issuerOf(ctx, provider)
+	if err != nil {
+		return nil, err
+	}
+	metadata, err := issuer.Metadata(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}}
+	status, body, err := issuer.postForm(ctx, metadata, metadata.TokenEndpoint, form)
+	if err != nil {
+		return nil, issuer.error("couldn't reach the token endpoint: %v", err)
+	}
+	if refusal := oauthError(body); refusal != "" {
+		return nil, issuer.error("the provider refused the refresh token with HTTP %d and %s", status, refusal)
+	}
+	if status < 200 || status > 299 {
+		return nil, issuer.error("the provider refused the refresh token with HTTP %d: %s", status, truncate(body))
+	}
+	var issued tokens
+	if err := json.Unmarshal(body, &issued); err != nil || issued.AccessToken == "" || json.Unmarshal(body, &issued.raw) != nil {
+		return nil, issuer.error("the token response is invalid: %s", truncate(body))
+	}
+
+	return &Refreshed{Token: issued.token(date.Now(ctx)), IDToken: issued.IDToken, Response: issued.raw}, nil
 }
 
 // Revoke revokes an access or refresh token at the provider's revocation

@@ -1,6 +1,6 @@
 // Package oidctest is a fake OpenID Connect provider for tests: discovery,
-// JWKS, authorization with PKCE, token, user info, end session, and
-// revocation endpoints on an httptest server, with signed ID tokens and
+// JWKS, authorization with PKCE, token (with refresh tokens), user info, end
+// session, and revocation endpoints on an httptest server, with signed ID tokens and
 // back-channel logout tokens whose claims a test can change.
 //
 // Start one, and point the application's provider at it:
@@ -92,16 +92,18 @@ type Provider struct {
 	t      testing.TB
 	server *httptest.Server
 
-	mu       sync.Mutex
-	alg      string
-	keys     []*signingKey
-	user     User
-	now      func() time.Time
-	grants   map[string]*grant
-	access   map[string]User
-	requests map[string]int
-	ended    []url.Values
-	revoked  []string
+	mu     sync.Mutex
+	alg    string
+	keys   []*signingKey
+	user   User
+	now    func() time.Time
+	grants map[string]*grant
+	access map[string]User
+	// refreshTokens are the grants of the refresh tokens issued.
+	refreshTokens map[string]*grant
+	requests      map[string]int
+	ended         []url.Values
+	revoked       []string
 
 	idTokenHooks   []func(claims map[string]any)
 	headerHooks    []func(header map[string]any)
@@ -170,10 +172,12 @@ func New(t testing.TB, options ...Option) *Provider {
 			PreferredUsername: "taylor",
 			Picture:           "https://example.com/taylor.png",
 		},
-		now:      time.Now,
-		grants:   map[string]*grant{},
-		access:   map[string]User{},
-		requests: map[string]int{},
+		now:    time.Now,
+		grants: map[string]*grant{},
+		access: map[string]User{},
+
+		refreshTokens: map[string]*grant{},
+		requests:      map[string]int{},
 	}
 	for _, option := range options {
 		option(p)
@@ -642,14 +646,31 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	if r.PostForm.Get("grant_type") != "authorization_code" {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch r.PostForm.Get("grant_type") {
+	case "authorization_code":
+	case "refresh_token":
+		token := r.PostForm.Get("refresh_token")
+		issued, ok := p.refreshTokens[token]
+		if !ok {
+			oauthError(w, http.StatusBadRequest, "invalid_grant", "The refresh token is invalid or was revoked.")
+
+			return
+		}
+		// Refresh tokens rotate, and the ID token answers no login.
+		delete(p.refreshTokens, token)
+		refreshed := *issued
+		refreshed.nonce = ""
+		p.issue(w, &refreshed)
+
+		return
+	default:
 		oauthError(w, http.StatusBadRequest, "unsupported_grant_type", "")
 
 		return
 	}
 
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	code := r.PostForm.Get("code")
 	issued, ok := p.grants[code]
 	delete(p.grants, code)
@@ -670,8 +691,15 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	accessToken := rand.Text()
+	p.issue(w, issued)
+}
+
+// issue answers the token endpoint with new tokens for issued. p.mu must be
+// held.
+func (p *Provider) issue(w http.ResponseWriter, issued *grant) {
+	accessToken, refreshToken := rand.Text(), rand.Text()
 	p.access[accessToken] = issued.user
+	p.refreshTokens[refreshToken] = issued
 	now := p.now()
 	claims := issued.user.claims()
 	maps.Copy(claims, map[string]any{
@@ -710,7 +738,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		"access_token":  accessToken,
 		"token_type":    "Bearer",
 		"expires_in":    3600,
-		"refresh_token": rand.Text(),
+		"refresh_token": refreshToken,
 		"scope":         issued.scope,
 		"id_token":      idToken,
 	})
@@ -800,6 +828,7 @@ func (p *Provider) revoke(w http.ResponseWriter, r *http.Request) {
 	token := r.PostForm.Get("token")
 	p.revoked = append(p.revoked, token)
 	delete(p.access, token)
+	delete(p.refreshTokens, token)
 	w.WriteHeader(http.StatusOK)
 }
 
