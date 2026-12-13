@@ -51,6 +51,8 @@ ACME_CLIENT_SECRET=
 | `{PROVIDER}_CLIENT_ID`, `{PROVIDER}_CLIENT_SECRET` | none | Without a client ID, logins fail with `social.ErrNotConfigured`. Without a secret, the client is public and relies on PKCE. |
 | `{PROVIDER}_REDIRECT_URI` | `/auth/{provider}/callback` | A path resolves against `APP_URL` |
 | `{PROVIDER}_SCOPES` | `openid email profile` | Replaces the defaults, separated by whitespace or commas. `openid` is always sent. |
+| `{PROVIDER}_EMAIL_CLAIMS` | `email` | The claims the email address is read from, the first that has one winning |
+| `{PROVIDER}_REQUIRE_EMAIL` | `false` | Refuse a login without an email address with `oidc.ErrNoEmail` (HTTP 403) |
 | `{PROVIDER}_USER_INFO` | `true` | Merge the user info endpoint's claims into the profile |
 | `{PROVIDER}_POST_LOGOUT_REDIRECT_URI` | none | Where the provider sends users after logout |
 | `{PROVIDER}_TOKEN_AUTH_METHOD` | what the provider advertises, preferring basic | `client_secret_basic` or `client_secret_post` |
@@ -102,7 +104,7 @@ Both routes need the web middleware group, since the login's `state`, PKCE verif
 
 - `ID`: the user's `sub`
 - `Name`, `Nickname` (`preferred_username`) and `Avatar` (`picture`)
-- `Email`, with `EmailVerified` only when the provider sends `email_verified: true`
+- `Email`, from the first of `{PROVIDER}_EMAIL_CLAIMS` that has one, and empty when the provider didn't grant one. `EmailVerified` is true only when it came from the `email` claim and the provider sends `email_verified: true`.
 - `Raw`: the ID token's claims together with the user info claims, such as `sid` or a custom `roles` claim. The user info endpoint never replaces the ID token's own claims (`iss`, `sub`, `aud`, `exp`, `nonce`, `sid` and so on).
 - `Token`: the access and refresh tokens
 

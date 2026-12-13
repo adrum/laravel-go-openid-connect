@@ -29,6 +29,8 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 		"ACME_ID_POST_LOGOUT_REDIRECT_URI": "/goodbye",
 		"ACME_ID_TOKEN_AUTH_METHOD":        "client_secret_post",
 		"ACME_ID_JWT_ALGORITHM":            "RS256, ES256",
+		"ACME_ID_EMAIL_CLAIMS":             "preferred_username email",
+		"ACME_ID_REQUIRE_EMAIL":            "true",
 		"OKTA_ISSUER":                      "https://example.okta.com",
 		"OKTA_USER_INFO":                   "false",
 		"OKTA_SOCIAL_PROVIDER":             "false",
@@ -56,6 +58,9 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 	}
 	if acme.ClockSkew != 2500*time.Millisecond || acme.CacheTTL != 10*time.Minute {
 		t.Fatalf("acme-id's clock skew is %v and cache TTL %v", acme.ClockSkew, acme.CacheTTL)
+	}
+	if !slices.Equal(acme.EmailClaims, []string{"preferred_username", "email"}) || !acme.RequireEmail || cfg.Providers["okta"].RequireEmail {
+		t.Fatalf("acme-id's email claims are %v", acme.EmailClaims)
 	}
 	if !slices.Equal(acme.JWTAlgorithm, []string{"RS256", "ES256"}) {
 		t.Fatalf("acme-id's algorithms are %v", acme.JWTAlgorithm)

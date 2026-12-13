@@ -92,6 +92,17 @@ type ProviderConfig struct {
 	// scope. openid is always asked for. {PROVIDER}_SCOPES sets them,
 	// separated by whitespace or commas.
 	Scopes []string
+	// EmailClaims are the claims the user's email address is read from, the
+	// first that holds one winning, email unless set.
+	// {PROVIDER}_EMAIL_CLAIMS sets them, separated by whitespace or commas.
+	EmailClaims []string
+	// AcceptEmail reports whether an email claim's value may be the user's
+	// email address, for claims without a fixed format, such as Entra ID's
+	// preferred_username. When nil, any value is accepted.
+	AcceptEmail func(value string) bool
+	// RequireEmail refuses a login without an email address with
+	// [ErrNoEmail]. {PROVIDER}_REQUIRE_EMAIL=true sets it.
+	RequireEmail bool
 	// SkipUserInfo leaves out the user info endpoint, so the profile holds
 	// only the ID token's claims. {PROVIDER}_USER_INFO=false sets it.
 	SkipUserInfo bool
@@ -201,6 +212,8 @@ func configFromEnv(env *config.Env) (Config, error) {
 			RedirectURI:           env.String(prefix+"_REDIRECT_URI", ""),
 			Scopes:                splitList(env.String(prefix+"_SCOPES", "")),
 			SkipUserInfo:          !env.Bool(prefix+"_USER_INFO", true),
+			EmailClaims:           splitList(env.String(prefix+"_EMAIL_CLAIMS", "")),
+			RequireEmail:          env.Bool(prefix+"_REQUIRE_EMAIL", false),
 			PostLogoutRedirectURI: env.String(prefix+"_POST_LOGOUT_REDIRECT_URI", ""),
 			TokenAuthMethod:       env.String(prefix+"_TOKEN_AUTH_METHOD", ""),
 			JWTAlgorithm:          splitList(env.String(prefix+"_JWT_ALGORITHM", "")),

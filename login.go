@@ -173,10 +173,13 @@ type CallbackOptions struct {
 // profile, as social.User does:
 //
 //   - ID is the user's sub, and Provider the provider's name.
-//   - Name, Email, Nickname (preferred_username), and Avatar (picture) come
-//     from the ID token's claims, updated with the user info endpoint's when
-//     its sub matches.
-//   - EmailVerified is true only when the provider sends email_verified: true.
+//   - Name, Nickname (preferred_username), and Avatar (picture) come from
+//     the ID token's claims, updated with the user info endpoint's when its
+//     sub matches.
+//   - Email is the first of [ProviderConfig.EmailClaims] that holds one,
+//     email unless set.
+//   - EmailVerified is true only when Email came from the email claim and
+//     the provider sends email_verified: true.
 //   - Raw holds every claim, such as sid or a custom roles claim.
 //   - Token holds the access and refresh tokens.
 //
@@ -186,6 +189,7 @@ type CallbackOptions struct {
 // nonce, at_hash, and, when [Options.MaxAge] was set, auth_time.
 //
 // User returns social.ErrDenied if the user cancelled at the provider,
+// [ErrNoEmail] if the provider must and didn't send an email address,
 // social.ErrInvalidState if the callback doesn't match a pending login in
 // the session, social.ErrNotConfigured while the provider has no client ID,
 // a [*social.ProviderError] if the provider fails or anything it returned
@@ -254,7 +258,10 @@ func CallbackWith(r *web.Request, provider social.Provider, options CallbackOpti
 	}
 
 	now := date.Now(r)
-	profile := profileOf(all)
+	profile := issuer.config.profileOf(all)
+	if issuer.config.RequireEmail && profile.Email == "" {
+		return nil, ErrNoEmail
+	}
 	profile.Provider, profile.Token = provider, issued.token(now)
 	login := &Login{Profile: profile, IDToken: issued.IDToken, Claims: claims, SID: text(claims, "sid")}
 
@@ -523,10 +530,33 @@ func mergeUserInfo(claims, info map[string]any) {
 	}
 }
 
+// ErrNoEmail is the HTTP 403 error [User] returns when
+// [ProviderConfig.RequireEmail] is set and the provider sent no email
+// address.
+var ErrNoEmail = &web.Error{Status: http.StatusForbidden, Message: "The provider didn't share your email address."}
+
+// email returns the first of the provider's email claims that holds an
+// acceptable email address, and that claim.
+func (p ProviderConfig) email(claims map[string]any) (string, string) {
+	names := p.EmailClaims
+	if len(names) == 0 {
+		names = []string{"email"}
+	}
+	for _, name := range names {
+		value := text(claims, name)
+		if value != "" && (p.AcceptEmail == nil || p.AcceptEmail(value)) {
+			return value, name
+		}
+	}
+
+	return "", ""
+}
+
 // profileOf maps the standard claims to a profile.
-func profileOf(claims map[string]any) *social.Profile {
-	email := text(claims, "email")
-	verified := claims["email_verified"] == true || claims["email_verified"] == "true"
+func (p ProviderConfig) profileOf(claims map[string]any) *social.Profile {
+	email, claim := p.email(claims)
+	// email_verified speaks only for the email claim.
+	verified := claim == "email" && (claims["email_verified"] == true || claims["email_verified"] == "true")
 	name := text(claims, "name")
 	if name == "" {
 		name = strings.TrimSpace(text(claims, "given_name") + " " + text(claims, "family_name"))
