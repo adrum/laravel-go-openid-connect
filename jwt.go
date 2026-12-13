@@ -331,28 +331,38 @@ func parsePublicKey(text string) (*signingKey, error) {
 	return &signingKey{public: public}, nil
 }
 
-// findKey returns the key that signed a token with kid and alg. Without a
-// kid, it returns the only key that fits alg, since guessing among several
-// would let any of them sign.
-func findKey(keys []*signingKey, kid, alg string) *signingKey {
-	var found *signingKey
+// findKeys returns the keys that may have signed a token with kid and alg:
+// the key named kid, or without a kid every key that fits alg, each of which
+// is tried in turn.
+func findKeys(keys []*signingKey, kid, alg string) []*signingKey {
+	var found []*signingKey
 	for _, key := range keys {
 		if !key.fits(alg) {
 			continue
 		}
 		if kid != "" {
 			if key.kid == kid {
-				return key
+				return []*signingKey{key}
 			}
 			continue
 		}
-		if found != nil {
-			return nil
-		}
-		found = key
+		found = append(found, key)
 	}
 
 	return found
+}
+
+// verifyWithAny checks the token's signature with each key until one
+// verifies it.
+func (t *jws) verifyWithAny(keys []*signingKey) error {
+	err := errors.New("has an invalid signature")
+	for _, key := range keys {
+		if err = t.verify(key); err == nil {
+			return nil
+		}
+	}
+
+	return err
 }
 
 // claimsCheck is what every token from a provider must satisfy: who issued

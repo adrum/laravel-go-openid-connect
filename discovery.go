@@ -120,7 +120,7 @@ type Issuer struct {
 	mu           sync.RWMutex
 	metadata     *Metadata
 	discoveredAt time.Time
-	keys         []*signingKey
+	keySet       []*signingKey
 	keysURI      string
 	keysAt       time.Time
 
@@ -211,54 +211,50 @@ func (i *Issuer) Discover(ctx context.Context) (*Metadata, error) {
 	i.metadata, i.discoveredAt = &found, time.Now()
 	if i.keysURI != found.JWKSURI {
 		// The provider moved its keys, so those fetched before are stale.
-		i.keys, i.keysURI, i.keysAt = nil, "", time.Time{}
+		i.keySet, i.keysURI, i.keysAt = nil, "", time.Time{}
 	}
 
 	return &found, nil
 }
 
-// key returns the key that signed a token with kid and alg. The keys are
-// fetched again once they're older than [ProviderConfig.CacheTTL], and when
-// the cached set lacks the key, at most once per
-// [Config.KeysRefetchInterval], since providers rotate their keys.
-func (i *Issuer) key(ctx context.Context, kid, alg string) (*signingKey, error) {
-	if i.publicKey != nil {
-		if !i.publicKey.fits(alg) {
-			return nil, fmt.Errorf("is signed with %q, which the configured public key can't verify", alg)
-		}
-
-		return i.publicKey, nil
-	}
-
+// keys returns the provider's keys that may have signed a token with kid and
+// alg. The keys are fetched again once they're older than
+// [ProviderConfig.CacheTTL], and when none of them fits or, with refetch,
+// none verified the token, at most once per [Config.KeysRefetchInterval],
+// since providers rotate their keys.
+func (i *Issuer) keys(ctx context.Context, kid, alg string, refetch bool) ([]*signingKey, error) {
 	i.mu.RLock()
-	keys, at := i.keys, i.keysAt
+	keys, at := i.keySet, i.keysAt
 	i.mu.RUnlock()
 	fresh := time.Since(at) < i.config.CacheTTL
-	cached := findKey(keys, kid, alg)
-	if cached != nil && fresh {
+	cached := findKeys(keys, kid, alg)
+	switch {
+	case len(cached) > 0 && fresh && !refetch:
 		return cached, nil
-	}
-	if fresh && time.Since(at) < i.pkg.KeysRefetchInterval {
-		return nil, unknownKey(kid)
+	case fresh && time.Since(at) < i.pkg.KeysRefetchInterval:
+		return cached, unknownKey(kid, len(cached))
 	}
 
 	i.fetching.Lock()
 	defer i.fetching.Unlock()
 	// Another request may have fetched the keys while this one waited.
 	i.mu.RLock()
-	keys, fetchedAt := i.keys, i.keysAt
+	keys, fetchedAt := i.keySet, i.keysAt
 	i.mu.RUnlock()
 	if fetchedAt.After(at) {
-		if key := findKey(keys, kid, alg); key != nil {
-			return key, nil
+		found := findKeys(keys, kid, alg)
+		if len(found) > 0 {
+			return found, nil
 		}
 		if time.Since(fetchedAt) < i.pkg.KeysRefetchInterval {
-			return nil, unknownKey(kid)
+			return nil, unknownKey(kid, 0)
 		}
 	}
 
-	keys, err := i.fetchKeys(ctx)
-	if err != nil && cached != nil {
+	// Past their TTL, the keys are simply old; otherwise the provider may
+	// have rotated them, so caches on the way mustn't answer.
+	keys, err := i.fetchKeys(ctx, fresh)
+	if err != nil && len(cached) > 0 {
 		slog.WarnContext(ctx, "oidc: couldn't refresh the provider's keys; using those fetched before", "provider", i.name, "error", err)
 
 		return cached, nil
@@ -266,27 +262,39 @@ func (i *Issuer) key(ctx context.Context, kid, alg string) (*signingKey, error) 
 	if err != nil {
 		return nil, err
 	}
-	if key := findKey(keys, kid, alg); key != nil {
-		return key, nil
+	if found := findKeys(keys, kid, alg); len(found) > 0 {
+		return found, nil
 	}
 
-	return nil, unknownKey(kid)
+	return nil, unknownKey(kid, 0)
 }
 
-func unknownKey(kid string) error {
-	if kid == "" {
-		return errors.New("names no key, and the provider has no single key for its algorithm")
+// unknownKey is the error for a token none of the provider's keys verify,
+// given how many keys were tried.
+func unknownKey(kid string, tried int) error {
+	switch {
+	case tried > 0:
+		return errors.New("has an invalid signature")
+	case kid == "":
+		return errors.New("names no key, and the provider has none for its algorithm")
 	}
 
 	return fmt.Errorf("is signed by the key %q, which the provider doesn't publish", kid)
 }
 
-func (i *Issuer) fetchKeys(ctx context.Context) ([]*signingKey, error) {
+func (i *Issuer) fetchKeys(ctx context.Context, noCache bool) ([]*signingKey, error) {
 	metadata, err := i.Metadata(ctx)
 	if err != nil {
 		return nil, err
 	}
-	body, err := i.get(ctx, metadata.JWKSURI, nil)
+	if metadata.JWKSURI == "" {
+		return nil, errors.New("couldn't be checked: the discovery document has no jwks_uri; set the provider's public key")
+	}
+	var header http.Header
+	if noCache {
+		header = http.Header{"Cache-Control": {"no-cache"}, "Pragma": {"no-cache"}}
+	}
+	body, err := i.get(ctx, metadata.JWKSURI, header)
 	if err != nil {
 		return nil, fmt.Errorf("couldn't be checked: couldn't read the keys at %s: %v", metadata.JWKSURI, err)
 	}
@@ -297,7 +305,7 @@ func (i *Issuer) fetchKeys(ctx context.Context) ([]*signingKey, error) {
 
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.keys, i.keysURI, i.keysAt = keys, metadata.JWKSURI, time.Now()
+	i.keySet, i.keysURI, i.keysAt = keys, metadata.JWKSURI, time.Now()
 
 	return keys, nil
 }
@@ -315,12 +323,32 @@ func (i *Issuer) verify(ctx context.Context, token string, allowed []string) (*j
 	if allowed != nil && !slices.Contains(allowed, decoded.header.Alg) {
 		return nil, fmt.Errorf("is signed with %q, which isn't allowed: expected one of %v", decoded.header.Alg, allowed)
 	}
-	key, err := i.key(ctx, decoded.header.Kid, decoded.header.Alg)
+	if i.publicKey != nil {
+		if !i.publicKey.fits(decoded.header.Alg) {
+			return nil, fmt.Errorf("is signed with %q, which the configured public key can't verify", decoded.header.Alg)
+		}
+		if err := decoded.verify(i.publicKey); err != nil {
+			return nil, err
+		}
+
+		return decoded, nil
+	}
+
+	keys, err := i.keys(ctx, decoded.header.Kid, decoded.header.Alg, false)
 	if err != nil {
 		return nil, err
 	}
-	if err := decoded.verify(key); err != nil {
-		return nil, err
+	if err := decoded.verifyWithAny(keys); err != nil {
+		if decoded.header.Kid != "" {
+			return nil, err
+		}
+		// Without a kid, the key may be one the provider has rotated in.
+		if keys, err = i.keys(ctx, "", decoded.header.Alg, true); err != nil {
+			return nil, err
+		}
+		if err := decoded.verifyWithAny(keys); err != nil {
+			return nil, err
+		}
 	}
 
 	return decoded, nil

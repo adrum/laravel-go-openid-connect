@@ -216,6 +216,30 @@ func TestRotatedKeysAreFetchedAgain(t *testing.T) {
 	}
 }
 
+func TestTokensWithoutAKidAreVerifiedByTheKeysThatFit(t *testing.T) {
+	provider := oidctest.New(t)
+	provider.ChangeIDTokenHeaders(func(h map[string]any) { delete(h, "kid") })
+	var noCache atomic.Int64
+	app := newApp(t, provider, func(cfg *oidc.Config) {
+		cfg.KeysRefetchInterval = 0
+		cfg.HTTPClient = &http.Client{Transport: roundTripper(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == "/jwks" && req.Header.Get("Cache-Control") == "no-cache" {
+				noCache.Add(1)
+			}
+
+			return http.DefaultTransport.RoundTrip(req)
+		})}
+	})
+	app.login().AssertOK()
+
+	// The key was rotated, so the keys are fetched again past any cache.
+	provider.RotateKeys()
+	app.login().AssertOK()
+	if n := provider.Requests("/jwks"); n != 2 || noCache.Load() != 1 {
+		t.Fatalf("the keys were fetched %d times, %d past caches", n, noCache.Load())
+	}
+}
+
 func TestUnknownKeysFetchTheKeysAtMostOncePerInterval(t *testing.T) {
 	provider := oidctest.New(t)
 	app := newApp(t, provider, func(cfg *oidc.Config) { cfg.KeysRefetchInterval = time.Hour })

@@ -105,17 +105,17 @@ func TestFindKeyMatchesKidAndAlgorithm(t *testing.T) {
 		{"ec", "ES384", ""},
 		{"ec", "RS256", ""},
 		{"missing", "RS256", ""},
-		// Without a kid, only a key that's alone in fitting the alg is used.
+		// Without a kid, every key that fits the alg is tried.
 		{"", "ES256", "ec"},
 		{"", "RS512", "two"},
-		{"", "RS256", ""},
+		{"", "RS256", "one two"},
 	} {
-		got := ""
-		if key := findKey(keys, test.kid, test.alg); key != nil {
-			got = key.kid
+		var got []string
+		for _, key := range findKeys(keys, test.kid, test.alg) {
+			got = append(got, key.kid)
 		}
-		if got != test.want {
-			t.Errorf("findKey(%q, %q) is %q, not %q", test.kid, test.alg, got, test.want)
+		if strings.Join(got, " ") != test.want {
+			t.Errorf("findKeys(%q, %q) is %q, not %q", test.kid, test.alg, got, test.want)
 		}
 	}
 }
