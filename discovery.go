@@ -202,7 +202,7 @@ func (i *Issuer) Discover(ctx context.Context) (*Metadata, error) {
 		return nil, i.error("the discovery document names no issuer: set the provider's issuer")
 	case found.AuthorizationEndpoint == "" || found.TokenEndpoint == "":
 		return nil, i.error("the discovery document has no authorization or token endpoint")
-	case found.JWKSURI == "" && i.publicKey == nil:
+	case found.JWKSURI == "" && i.publicKey == nil && !i.config.SkipJWTVerification:
 		return nil, i.error("the discovery document has no jwks_uri: set the provider's public key")
 	}
 

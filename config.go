@@ -113,6 +113,13 @@ type ProviderConfig struct {
 	// against APP_URL, and the URL must be registered with the provider.
 	// {PROVIDER}_POST_LOGOUT_REDIRECT_URI sets it.
 	PostLogoutRedirectURI string
+	// SkipJWTVerification leaves out the check of ID tokens' signatures,
+	// for the rare provider that can't serve its keys. Every claim is still
+	// checked, and the token comes straight from the token endpoint over
+	// TLS (OpenID Connect Core 3.1.3.7 step 6), but back-channel logout
+	// tokens, which arrive unasked, are always verified.
+	// {PROVIDER}_VERIFY_JWT=false sets it.
+	SkipJWTVerification bool
 	// JWTAlgorithm pins the algorithms the provider's ID tokens and logout
 	// tokens may be signed with, such as RS256. When empty, they're what the
 	// discovery document advertises, or RS256. "none" and the HMAC
@@ -247,6 +254,7 @@ func configFromEnv(env *config.Env) (Config, error) {
 			RequireEmail:          env.Bool(prefix+"_REQUIRE_EMAIL", false),
 			PostLogoutRedirectURI: env.String(prefix+"_POST_LOGOUT_REDIRECT_URI", ""),
 			TokenAuthMethod:       env.String(prefix+"_TOKEN_AUTH_METHOD", ""),
+			SkipJWTVerification:   !env.Bool(prefix+"_VERIFY_JWT", true),
 			JWTAlgorithm:          splitList(env.String(prefix+"_JWT_ALGORITHM", "")),
 			JWTPublicKey:          env.String(prefix+"_JWT_PUBLIC_KEY", env.String(prefix+"_PUBLIC_KEY", "")),
 			SkipSocialProvider:    !env.Bool(prefix+"_SOCIAL_PROVIDER", true),

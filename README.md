@@ -56,6 +56,7 @@ ACME_CLIENT_SECRET=
 | `{PROVIDER}_USER_INFO` | `true` | Merge the user info endpoint's claims into the profile when the ID token has no email address; `always` to merge them on every login, `false` never |
 | `{PROVIDER}_POST_LOGOUT_REDIRECT_URI` | none | Where the provider sends users after logout |
 | `{PROVIDER}_TOKEN_AUTH_METHOD` | what the provider advertises, preferring basic | `client_secret_basic` or `client_secret_post` |
+| `{PROVIDER}_VERIFY_JWT` | `true` | Verify ID token signatures. Turn off only for a provider that can't serve its keys; every claim is still checked, and back-channel logout tokens are always verified. |
 | `{PROVIDER}_JWT_ALGORITHM` | what discovery advertises, else `RS256` | Pins the algorithms ID tokens and logout tokens may be signed with, such as `RS256` or `RS256,ES256` |
 | `{PROVIDER}_JWT_PUBLIC_KEY` | none | A PEM public key or certificate that verifies tokens instead of the provider's JWKS. `\n` may be written out. `{PROVIDER}_PUBLIC_KEY` also works. |
 | `{PROVIDER}_CLOCK_SKEW` | `OIDC_LEEWAY` | Seconds the provider's clock may drift from yours, for `exp`, `nbf`, `iat` and `auth_time` |
@@ -225,7 +226,7 @@ For routes that use `social.User`, `client.FakeSocial` works as for any provider
 
 This package started from a [fork](https://github.com/adrum/socialite-provider-oidc) of the Socialite provider, and keeps its checks:
 
-- Discovery, PKCE and `nonce` are always on. ID token signatures are always verified, against the JWKS or `{PROVIDER}_JWT_PUBLIC_KEY`; there's no `verify_jwt` switch.
+- Discovery, PKCE and `nonce` are always on.
 - Several providers, each named, instead of one `openidconnect` driver.
 - RS*, PS*, ES* and EdDSA, but never `none` or HMAC, and the algorithm comes from the token's header only when the key fits it.
 - `azp`, `at_hash`, `auth_time` with `max_age`, the RFC 9207 `iss` callback parameter, and signed user info are checked too.

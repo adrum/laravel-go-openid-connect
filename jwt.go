@@ -453,8 +453,16 @@ func checkTokenHash(claims map[string]any, alg, accessToken string) error {
 	if expected == "" {
 		return nil
 	}
+	hash := algorithmsByName[alg].hash
+	if hash == 0 {
+		// An unverified token may name an algorithm this package doesn't
+		// verify, whose hash is still known.
+		hash = map[string]crypto.Hash{"HS256": crypto.SHA256, "HS384": crypto.SHA384, "HS512": crypto.SHA512}[alg]
+	}
 	var sum []byte
-	switch algorithmsByName[alg].hash {
+	switch hash {
+	case 0:
+		return fmt.Errorf("has an at_hash that can't be checked for the algorithm %q", alg)
 	case crypto.SHA256:
 		h := sha256.Sum256([]byte(accessToken))
 		sum = h[:]

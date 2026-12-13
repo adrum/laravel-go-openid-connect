@@ -471,7 +471,15 @@ func oauthError(body []byte) string {
 func (i *Issuer) verifyIDToken(ctx context.Context, metadata *Metadata, issued *tokens, login pendingLogin, validator IssuerValidator) (map[string]any, error) {
 	invalid := func(err error) error { return i.error("the ID token %v", err) }
 
-	token, err := i.verify(ctx, issued.IDToken, i.algorithms(metadata))
+	var token *jws
+	var err error
+	if i.config.SkipJWTVerification {
+		// OpenID Connect Core 3.1.3.7 step 6: the token came straight from
+		// the token endpoint over TLS, in answer to this login's code.
+		token, err = decodeJWS(issued.IDToken)
+	} else {
+		token, err = i.verify(ctx, issued.IDToken, i.algorithms(metadata))
+	}
 	if err != nil {
 		return nil, invalid(err)
 	}

@@ -33,6 +33,7 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 		"ACME_ID_REQUIRE_EMAIL":            "true",
 		"OKTA_ISSUER":                      "https://example.okta.com",
 		"OKTA_USER_INFO":                   "false",
+		"OKTA_VERIFY_JWT":                  "false",
 		"OKTA_SOCIAL_PROVIDER":             "false",
 	}))
 	if err != nil {
@@ -53,7 +54,7 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 		t.Fatalf("okta's scopes are %v", got)
 	}
 	// Before BASE_URL, ISSUER was where discovery began.
-	if okta := cfg.Providers["okta"]; okta.BaseURL != "https://example.okta.com" || okta.Issuer != "" || okta.UserInfo != UserInfoNever || !okta.SkipSocialProvider {
+	if okta := cfg.Providers["okta"]; okta.BaseURL != "https://example.okta.com" || okta.Issuer != "" || okta.UserInfo != UserInfoNever || !okta.SkipJWTVerification || cfg.Providers["acme-id"].SkipJWTVerification || !okta.SkipSocialProvider {
 		t.Fatalf("okta is %+v", okta)
 	}
 	if acme.ClockSkew != 2500*time.Millisecond || acme.CacheTTL != 10*time.Minute {
