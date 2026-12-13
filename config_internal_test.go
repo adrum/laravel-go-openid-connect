@@ -103,12 +103,27 @@ func TestInvalidSettingsStopTheApplication(t *testing.T) {
 		"a name with a slash":  {"ac/me", ProviderConfig{BaseURL: "https://id.test"}, "isn't a name"},
 		"Laravel's name":       {social.Google, ProviderConfig{BaseURL: "https://id.test"}, "is Laravel's"},
 		"no base URL":          {"acme", ProviderConfig{}, "has no BaseURL"},
+		"an http base URL":     {"acme", ProviderConfig{BaseURL: "http://id.test"}, "must use https"},
+		"a base URL not a URL": {"acme", ProviderConfig{BaseURL: "id.test"}, "isn't a URL"},
 		"another auth method":  {"acme", ProviderConfig{BaseURL: "https://id.test", TokenAuthMethod: "private_key_jwt"}, "token auth method"},
 		"a public key not PEM": {"acme", ProviderConfig{BaseURL: "https://id.test", JWTPublicKey: "secret"}, "public key"},
 	} {
 		cfg := Config{Providers: map[social.Provider]ProviderConfig{test.name: test.provider}}
 		if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), test.reason) {
 			t.Errorf("%s: the error is %v", name, err)
+		}
+	}
+}
+
+func TestLoopbackBaseURLsMayUseHTTP(t *testing.T) {
+	for _, base := range []string{"http://localhost:8080", "http://127.0.0.1", "http://[::1]:9000", "http://keycloak.localhost", "https://id.example.com"} {
+		if err := checkBaseURL(base); err != nil {
+			t.Errorf("%s: %v", base, err)
+		}
+	}
+	for _, base := range []string{"http://id.example.com", "http://127.0.0.2", "ftp://localhost", "http://localhost.example.com"} {
+		if err := checkBaseURL(base); err == nil {
+			t.Errorf("%s was accepted", base)
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -225,11 +226,31 @@ func (c *Config) validate() error {
 		case provider.TokenAuthMethod != "" && provider.TokenAuthMethod != "client_secret_basic" && provider.TokenAuthMethod != "client_secret_post":
 			return fmt.Errorf("the %s provider's token auth method is %q: use client_secret_basic or client_secret_post", name, provider.TokenAuthMethod)
 		}
+		if err := checkBaseURL(provider.BaseURL); err != nil {
+			return fmt.Errorf("the %s provider's base URL %v", name, err)
+		}
 		if provider.JWTPublicKey != "" {
 			if _, err := parsePublicKey(provider.JWTPublicKey); err != nil {
 				return fmt.Errorf("the %s provider's public key %v", name, err)
 			}
 		}
+	}
+
+	return nil
+}
+
+// checkBaseURL refuses a base URL that isn't https, since every endpoint
+// and key comes from its discovery document. Loopback hosts may use http, so
+// a provider running locally works.
+func checkBaseURL(base string) error {
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("%q isn't a URL", base)
+	}
+	host := strings.ToLower(u.Hostname())
+	loopback := host == "localhost" || host == "127.0.0.1" || host == "::1" || strings.HasSuffix(host, ".localhost")
+	if u.Scheme != "https" && (u.Scheme != "http" || !loopback) {
+		return fmt.Errorf("%q must use https; only loopback hosts may use http", base)
 	}
 
 	return nil

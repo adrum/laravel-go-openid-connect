@@ -46,7 +46,7 @@ ACME_CLIENT_SECRET=
 | --- | --- | --- |
 | `OIDC_PROVIDERS` | none | Provider names, separated by commas |
 | `OIDC_LEEWAY` | `0` | The default `{PROVIDER}_CLOCK_SKEW` |
-| `{PROVIDER}_BASE_URL` | required | The issuer's URL; discovery is `{base_url}/.well-known/openid-configuration` |
+| `{PROVIDER}_BASE_URL` | required | The issuer's URL; discovery is `{base_url}/.well-known/openid-configuration`. https is required, except for loopback hosts (`localhost`, `127.0.0.1`, `::1`, `*.localhost`). |
 | `{PROVIDER}_ISSUER` | the discovery document's `issuer` | Overrides the `iss` claim tokens must have. Set alone, without a base URL, it's the base URL, as before `{PROVIDER}_BASE_URL` existed. |
 | `{PROVIDER}_CLIENT_ID`, `{PROVIDER}_CLIENT_SECRET` | none | Without a client ID, logins fail with `social.ErrNotConfigured`. Without a secret, the client is public and relies on PKCE. |
 | `{PROVIDER}_REDIRECT_URI` | `/auth/{provider}/callback` | A path resolves against `APP_URL` |
