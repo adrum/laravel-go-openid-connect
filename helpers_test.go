@@ -114,6 +114,12 @@ func newApp(t *testing.T, provider *oidctest.Provider, configure func(cfg *oidc.
 					"id_token":       login.IDToken,
 					"claims":         login.Claims,
 					"sid":            login.SID,
+					"given_name":     login.GivenName,
+					"family_name":    login.FamilyName,
+					"idp":            login.IDP,
+					"role":           login.Role,
+					"groups":         login.Groups,
+					"token_response": login.TokenResponse,
 				})
 			})
 			route.Get("/social/{provider}/redirect", func(r *web.Request) *web.Response {

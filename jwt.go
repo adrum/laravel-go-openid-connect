@@ -473,6 +473,27 @@ func checkTokenHash(claims map[string]any, alg, accessToken string) error {
 	return nil
 }
 
+// stringList returns the claim name, a list of strings or a single one.
+func stringList(claims map[string]any, name string) []string {
+	switch value := claims[name].(type) {
+	case string:
+		if value != "" {
+			return []string{value}
+		}
+	case []any:
+		var all []string
+		for _, item := range value {
+			if s, ok := item.(string); ok {
+				all = append(all, s)
+			}
+		}
+
+		return all
+	}
+
+	return nil
+}
+
 // text returns the string claim name, or "".
 func text(claims map[string]any, name string) string {
 	value, _ := claims[name].(string)

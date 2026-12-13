@@ -298,6 +298,34 @@ func TestEmailIsVerifiedOnlyWhenTheProviderSaysSo(t *testing.T) {
 	}
 }
 
+func TestTheLoginMapsTheStandardClaims(t *testing.T) {
+	provider := oidctest.New(t, oidctest.WithUser(oidctest.User{Subject: "user-1", PreferredUsername: "taylor", Claims: map[string]any{
+		"nickname": "tay", "given_name": "Taylor", "family_name": "Otwell", "idp": "github",
+		"role": "admin", "groups": []any{"staff", "ops"},
+	}}))
+	app := newApp(t, provider, nil)
+
+	res := app.login().AssertOK().
+		AssertJSONPath("nickname", "tay").
+		AssertJSONPath("given_name", "Taylor").
+		AssertJSONPath("family_name", "Otwell").
+		AssertJSONPath("idp", "github").
+		AssertJSONPath("role", []any{"admin"}).
+		AssertJSONPath("groups", []any{"staff", "ops"}).
+		AssertJSONPath("token_response.token_type", "Bearer").
+		AssertJSONPath("token_response.expires_in", 3600.0)
+	if jsonString(t, res.Body, "id_token") == "" {
+		t.Fatal("the login has no ID token")
+	}
+	var body struct {
+		TokenResponse map[string]any `json:"token_response"`
+		IDToken       string         `json:"id_token"`
+	}
+	if err := json.Unmarshal([]byte(res.Body), &body); err != nil || body.TokenResponse["id_token"] != body.IDToken {
+		t.Fatalf("the token response's id_token isn't the login's: %v", err)
+	}
+}
+
 func TestTheNameFallsBackToGivenAndFamilyNames(t *testing.T) {
 	provider := oidctest.New(t, oidctest.WithUser(oidctest.User{Subject: "1", Claims: map[string]any{"given_name": "Taylor", "family_name": "Otwell"}}))
 	app := newApp(t, provider, nil)

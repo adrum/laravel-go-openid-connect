@@ -103,19 +103,23 @@ route.Get("/auth/{provider}/callback", func(r *web.Request) *web.Response {
 Both routes need the web middleware group, since the login's `state`, PKCE verifier and `nonce` are kept in the session. The profile has:
 
 - `ID`: the user's `sub`
-- `Name`, `Nickname` (`preferred_username`) and `Avatar` (`picture`)
+- `Name`, `Nickname` (`nickname`, else `preferred_username`) and `Avatar` (`picture`)
 - `Email`, from the first of `{PROVIDER}_EMAIL_CLAIMS` that has one, and empty when the provider didn't grant one. `EmailVerified` is true only when it came from the `email` claim and the provider sends `email_verified: true`.
 - `Raw`: the ID token's claims, such as `sid` or a custom `roles` claim, together with the user info claims when it was consulted. The user info endpoint never replaces the ID token's own claims (`iss`, `sub`, `aud`, `exp`, `nonce`, `sid` and so on).
-- `Token`: the access and refresh tokens
+- `Token`: the access and refresh tokens, and the scopes the provider granted
 
 Look users up by `Provider` and `ID`, and link existing accounts only through `profile.VerifiedEmail()`.
 
-`oidc.Callback` returns the profile together with the verified ID token, its claims alone, and its `sid`:
+`oidc.Callback` returns the profile together with the verified ID token, its claims alone, its `sid`, the `given_name`, `family_name`, `idp`, `role` and `groups` claims, and the token endpoint's whole response:
 
 ```go
 login, err := oidc.Callback(r, "acme")
-// login.Profile, login.IDToken, login.Claims, login.SID
+// login.Profile, login.IDToken, login.Claims, login.SID,
+// login.GivenName, login.FamilyName, login.IDP, login.Role, login.Groups,
+// login.TokenResponse
 ```
+
+Access and refresh tokens are bearer credentials. If you store them, encrypt them at rest and keep them out of anything JavaScript can read.
 
 `oidc.RedirectWith` asks for more scopes or adds parameters, and `MaxAge` makes the login check the ID token's `auth_time`:
 

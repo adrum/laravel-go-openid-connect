@@ -1,6 +1,7 @@
 package oidc
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -160,6 +161,18 @@ type Login struct {
 	// SID is the provider's session ID, the ID token's sid claim, which a
 	// back-channel logout names. It's empty when the provider sends none.
 	SID string
+	// GivenName, FamilyName, and IDP are the given_name, family_name, and
+	// idp claims.
+	GivenName  string
+	FamilyName string
+	IDP        string
+	// Role and Groups are the role and groups claims, each a list of
+	// strings or a single one.
+	Role   []string
+	Groups []string
+	// TokenResponse is the token endpoint's response, with id_token,
+	// access_token, and any field the provider adds.
+	TokenResponse map[string]any
 }
 
 // CallbackOptions customizes how [CallbackWith] completes a login.
@@ -173,7 +186,8 @@ type CallbackOptions struct {
 // profile, as social.User does:
 //
 //   - ID is the user's sub, and Provider the provider's name.
-//   - Name, Nickname (preferred_username), and Avatar (picture) come from
+//   - Name, Nickname (nickname, or else preferred_username), and Avatar
+//     (picture) come from
 //     the ID token's claims, updated with the user info endpoint's when the
 //     ID token has no email address (see [ProviderConfig.UserInfo]) and its
 //     sub matches.
@@ -264,7 +278,18 @@ func CallbackWith(r *web.Request, provider social.Provider, options CallbackOpti
 		return nil, ErrNoEmail
 	}
 	profile.Provider, profile.Token = provider, issued.token(now)
-	login := &Login{Profile: profile, IDToken: issued.IDToken, Claims: claims, SID: text(claims, "sid")}
+	login := &Login{
+		Profile:       profile,
+		IDToken:       issued.IDToken,
+		Claims:        claims,
+		SID:           text(claims, "sid"),
+		GivenName:     text(all, "given_name"),
+		FamilyName:    text(all, "family_name"),
+		IDP:           text(all, "idp"),
+		Role:          stringList(all, "role"),
+		Groups:        stringList(all, "groups"),
+		TokenResponse: issued.raw,
+	}
 
 	r.Session().Put(loginKey, sessionLogin{
 		Provider: provider,
@@ -324,6 +349,8 @@ type tokens struct {
 	ExpiresIn    any    `json:"expires_in"`
 	Scope        string `json:"scope"`
 	IDToken      string `json:"id_token"`
+	// raw is the whole response.
+	raw map[string]any
 }
 
 func (t *tokens) token(now time.Time) social.Token {
@@ -367,7 +394,7 @@ func (i *Issuer) exchange(ctx context.Context, metadata *Metadata, login pending
 	}
 
 	var issued tokens
-	if err := json.Unmarshal(body, &issued); err != nil || issued.AccessToken == "" {
+	if err := json.Unmarshal(body, &issued); err != nil || issued.AccessToken == "" || json.Unmarshal(body, &issued.raw) != nil {
 		return nil, i.error("the token response is invalid: %s", truncate(body))
 	}
 	if issued.IDToken == "" {
@@ -580,7 +607,7 @@ func (p ProviderConfig) profileOf(claims map[string]any) *social.Profile {
 	return &social.Profile{
 		ID:            text(claims, "sub"),
 		Name:          name,
-		Nickname:      text(claims, "preferred_username"),
+		Nickname:      cmp.Or(text(claims, "nickname"), text(claims, "preferred_username")),
 		Email:         email,
 		EmailVerified: verified && email != "",
 		Avatar:        text(claims, "picture"),
