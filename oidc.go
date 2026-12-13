@@ -2,11 +2,11 @@
 // Go's social login: discovery, verified ID tokens, RP-initiated logout, and
 // back-channel logout.
 //
-// Name your providers in OIDC_PROVIDERS, and give each its issuer and client
+// Name your providers in OIDC_PROVIDERS, and give each its base URL and client
 // in variables named after it:
 //
 //	OIDC_PROVIDERS=acme
-//	ACME_ISSUER=https://id.example.com
+//	ACME_BASE_URL=https://id.example.com
 //	ACME_CLIENT_ID=...
 //	ACME_CLIENT_SECRET=...
 //
@@ -102,6 +102,7 @@ func (o *OpenIDConnect) Register(app *laravel.Registrar) error {
 		change(&cfg)
 	}
 	cfg.defaults()
+	cfg.resolve()
 	if err := cfg.validate(); err != nil {
 		return err
 	}
@@ -152,12 +153,12 @@ func (o *OpenIDConnect) addSocialProvider(app *laravel.Registrar, issuer *Issuer
 	}
 
 	o.mu.Lock()
-	found, ok := o.booted[provider.Issuer]
+	found, ok := o.booted[provider.BaseURL]
 	if !ok {
 		ctx, cancel := context.WithTimeout(context.Background(), issuer.pkg.DiscoveryTimeout)
 		found.metadata, found.err = issuer.Discover(ctx)
 		cancel()
-		o.booted[provider.Issuer] = found
+		o.booted[provider.BaseURL] = found
 	}
 	o.mu.Unlock()
 

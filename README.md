@@ -2,7 +2,7 @@
 
 An OpenID Connect client (relying party) for [Laravel for Go](https://go.laravel.com)'s social login. Each provider you name is configured from its issuer's discovery document, and its logins are checked the way OpenID Connect asks:
 
-- Discovery from `{issuer}/.well-known/openid-configuration`, cached and refreshed hourly
+- Discovery from `{base_url}/.well-known/openid-configuration`, cached and refreshed hourly
 - The authorization code flow with `state`, PKCE (`S256`) and a `nonce`, all kept in the session
 - ID tokens verified against the provider's JWKS: RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512 and EdDSA, with keys fetched again when the provider rotates them
 - ID token checks: `iss`, `aud`, `azp`, `exp`, `iat`, `nbf` (with leeway), `nonce`, `at_hash`, and `auth_time` when you ask for a `max_age`
@@ -37,7 +37,7 @@ Name your providers in `OIDC_PROVIDERS`. Each reads its settings from variables 
 ```ini
 OIDC_PROVIDERS=acme
 
-ACME_ISSUER=https://id.example.com
+ACME_BASE_URL=https://id.example.com
 ACME_CLIENT_ID=
 ACME_CLIENT_SECRET=
 ```
@@ -46,7 +46,8 @@ ACME_CLIENT_SECRET=
 | --- | --- | --- |
 | `OIDC_PROVIDERS` | none | Provider names, separated by commas |
 | `OIDC_LEEWAY` | `60` | Seconds a provider's clock may drift from yours |
-| `{PROVIDER}_ISSUER` | required | Must equal the discovery document's `issuer` exactly |
+| `{PROVIDER}_BASE_URL` | required | The issuer's URL; discovery is `{base_url}/.well-known/openid-configuration` |
+| `{PROVIDER}_ISSUER` | the discovery document's `issuer` | Overrides the `iss` claim tokens must have. Set alone, without a base URL, it's the base URL, as before `{PROVIDER}_BASE_URL` existed. |
 | `{PROVIDER}_CLIENT_ID`, `{PROVIDER}_CLIENT_SECRET` | none | Without a client ID, logins fail with `social.ErrNotConfigured`. Without a secret, the client is public and relies on PKCE. |
 | `{PROVIDER}_REDIRECT_URI` | `/auth/{provider}/callback` | A path resolves against `APP_URL` |
 | `{PROVIDER}_SCOPES` | none | Added to `openid`, `email` and `profile`, separated by spaces or commas |
@@ -56,14 +57,14 @@ ACME_CLIENT_SECRET=
 | `{PROVIDER}_PUBLIC_KEY` | none | A PEM public key or certificate that verifies tokens instead of the provider's JWKS. `\n` may be written out. |
 | `{PROVIDER}_SOCIAL_PROVIDER` | `true` | Add the provider to social login (see below) |
 
-Register `https://your-app.test/auth/acme/callback` as the client's redirect URI with the provider. A provider without an issuer stops the application from starting.
+Register `https://your-app.test/auth/acme/callback` as the client's redirect URI with the provider. A provider without a base URL stops the application from starting.
 
 You can also add or change providers in code:
 
 ```go
 oidc.New(func(cfg *oidc.Config) {
 	cfg.Providers["okta"] = oidc.ProviderConfig{
-		Issuer:       "https://example.okta.com",
+		BaseURL:      "https://example.okta.com",
 		ClientID:     os.Getenv("OKTA_CLIENT_ID"),
 		ClientSecret: os.Getenv("OKTA_CLIENT_SECRET"),
 	}
@@ -206,7 +207,7 @@ This package started from a [fork](https://github.com/adrum/socialite-provider-o
 - `azp`, `at_hash`, `auth_time` with `max_age`, the RFC 9207 `iss` callback parameter, and signed user info are checked too.
 - Back-channel logout is built in: the route, the token checks, replay protection, and the `sid` to session mapping that the fork's README asks you to build with a table.
 - Logout sends the login's ID token as `id_token_hint` without you storing it.
-- Not ported: the `issuer` override and the HTTP timeouts as separate settings (set `Config.HTTPClient`).
+- Not ported: the HTTP timeouts as separate settings (set `Config.HTTPClient`).
 
 ## Why not social.SocialProvider alone
 

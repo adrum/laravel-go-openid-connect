@@ -14,7 +14,8 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 	cfg, err := configFromEnv(config.NewEnv(map[string]string{
 		"OIDC_PROVIDERS":                   "acme-id, okta",
 		"OIDC_LEEWAY":                      "30",
-		"ACME_ID_ISSUER":                   "https://id.example.com",
+		"ACME_ID_BASE_URL":                 "https://id.example.com/",
+		"ACME_ID_ISSUER":                   "https://issuer.example.com",
 		"ACME_ID_CLIENT_ID":                "acme-client",
 		"ACME_ID_CLIENT_SECRET":            "acme-secret",
 		"ACME_ID_REDIRECT_URI":             "/login/acme",
@@ -28,9 +29,10 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.resolve()
 
 	acme := cfg.Providers["acme-id"]
-	if acme.Issuer != "https://id.example.com" || acme.ClientID != "acme-client" || acme.ClientSecret != "acme-secret" ||
+	if acme.BaseURL != "https://id.example.com" || acme.Issuer != "https://issuer.example.com" || acme.ClientID != "acme-client" || acme.ClientSecret != "acme-secret" ||
 		acme.RedirectURI != "/login/acme" || acme.PostLogoutRedirectURI != "/goodbye" || acme.TokenAuthMethod != "client_secret_post" ||
 		acme.SkipUserInfo || acme.SkipSocialProvider {
 		t.Fatalf("acme-id is %+v", acme)
@@ -38,7 +40,8 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 	if got := acme.scopes(); !slices.Equal(got, []string{"openid", "email", "profile", "roles", "groups"}) {
 		t.Fatalf("acme-id's scopes are %v", got)
 	}
-	if okta := cfg.Providers["okta"]; !okta.SkipUserInfo || !okta.SkipSocialProvider {
+	// Before BASE_URL, ISSUER was where discovery began.
+	if okta := cfg.Providers["okta"]; okta.BaseURL != "https://example.okta.com" || okta.Issuer != "" || !okta.SkipUserInfo || !okta.SkipSocialProvider {
 		t.Fatalf("okta is %+v", okta)
 	}
 	if cfg.Leeway != 30*time.Second || cfg.DiscoveryTTL != time.Hour || cfg.KeysRefetchInterval != 30*time.Second || cfg.LogoutTokenMaxAge != 10*time.Minute {
@@ -46,9 +49,13 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 	}
 }
 
-func TestAProviderWithoutAnIssuerStopsTheApplication(t *testing.T) {
-	_, err := configFromEnv(config.NewEnv(map[string]string{"OIDC_PROVIDERS": "acme"}))
-	if err == nil || !strings.Contains(err.Error(), "set ACME_ISSUER") {
+func TestAProviderWithoutABaseURLStopsTheApplication(t *testing.T) {
+	cfg, err := configFromEnv(config.NewEnv(map[string]string{"OIDC_PROVIDERS": "acme"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.resolve()
+	if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), "set ACME_BASE_URL") {
 		t.Fatalf("the error is %v", err)
 	}
 	_, err = configFromEnv(config.NewEnv(map[string]string{"OIDC_PROVIDERS": "ac/me"}))
@@ -59,7 +66,7 @@ func TestAProviderWithoutAnIssuerStopsTheApplication(t *testing.T) {
 
 func TestProviderNamesThatReadTheSameVariablesStopTheApplication(t *testing.T) {
 	for _, names := range []string{"acme-id, acme_id", "acme, ACME", "acme, acme"} {
-		_, err := configFromEnv(config.NewEnv(map[string]string{"OIDC_PROVIDERS": names, "ACME_ID_ISSUER": "https://id.example.com", "ACME_ISSUER": "https://id.example.com"}))
+		_, err := configFromEnv(config.NewEnv(map[string]string{"OIDC_PROVIDERS": names, "ACME_ID_BASE_URL": "https://id.example.com", "ACME_BASE_URL": "https://id.example.com"}))
 		if err == nil || !strings.Contains(err.Error(), "read the same") {
 			t.Errorf("%s: the error is %v", names, err)
 		}
@@ -72,11 +79,11 @@ func TestInvalidSettingsStopTheApplication(t *testing.T) {
 		provider ProviderConfig
 		reason   string
 	}{
-		"a name with a slash":  {"ac/me", ProviderConfig{Issuer: "https://id.test"}, "isn't a name"},
-		"Laravel's name":       {social.Google, ProviderConfig{Issuer: "https://id.test"}, "is Laravel's"},
-		"no issuer":            {"acme", ProviderConfig{}, "has no Issuer"},
-		"another auth method":  {"acme", ProviderConfig{Issuer: "https://id.test", TokenAuthMethod: "private_key_jwt"}, "token auth method"},
-		"a public key not PEM": {"acme", ProviderConfig{Issuer: "https://id.test", PublicKey: "secret"}, "public key"},
+		"a name with a slash":  {"ac/me", ProviderConfig{BaseURL: "https://id.test"}, "isn't a name"},
+		"Laravel's name":       {social.Google, ProviderConfig{BaseURL: "https://id.test"}, "is Laravel's"},
+		"no base URL":          {"acme", ProviderConfig{}, "has no BaseURL"},
+		"another auth method":  {"acme", ProviderConfig{BaseURL: "https://id.test", TokenAuthMethod: "private_key_jwt"}, "token auth method"},
+		"a public key not PEM": {"acme", ProviderConfig{BaseURL: "https://id.test", PublicKey: "secret"}, "public key"},
 	} {
 		cfg := Config{Providers: map[social.Provider]ProviderConfig{test.name: test.provider}}
 		if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), test.reason) {

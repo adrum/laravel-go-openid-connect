@@ -30,7 +30,7 @@ type Config struct {
 	// Providers are the OpenID Connect providers, by the name social login
 	// and this package know each by. OIDC_PROVIDERS names them, separated by
 	// commas, and each reads its settings from variables named after it: the
-	// provider acme-id reads ACME_ID_ISSUER, ACME_ID_CLIENT_ID, and so on.
+	// provider acme-id reads ACME_ID_BASE_URL, ACME_ID_CLIENT_ID, and so on.
 	Providers map[social.Provider]ProviderConfig
 
 	// Leeway is how far a provider's clock may drift from the application's
@@ -67,9 +67,14 @@ type Config struct {
 
 // ProviderConfig is one OpenID Connect provider.
 type ProviderConfig struct {
-	// Issuer is the issuer identifier, such as https://id.example.com.
-	// Discovery reads {Issuer}/.well-known/openid-configuration, and the
-	// document's issuer must equal Issuer exactly. {PROVIDER}_ISSUER sets it.
+	// BaseURL is the issuer's URL, such as https://id.example.com.
+	// Discovery reads {BaseURL}/.well-known/openid-configuration.
+	// {PROVIDER}_BASE_URL sets it.
+	BaseURL string
+	// Issuer overrides the iss claim tokens must have, which is otherwise
+	// the discovery document's issuer. {PROVIDER}_ISSUER sets it. When
+	// BaseURL is empty, Issuer is the BaseURL instead, as it was before
+	// BaseURL existed.
 	Issuer string
 	// ClientID is the client's ID at the provider. While it's empty, logins
 	// fail with social.ErrNotConfigured. {PROVIDER}_CLIENT_ID sets it.
@@ -148,12 +153,9 @@ func configFromEnv(env *config.Env) (Config, error) {
 			return cfg, fmt.Errorf("OIDC_PROVIDERS names %s and %s, which read the same %s_* variables: name each provider once", other, name, prefix)
 		}
 		named[prefix] = name
-		issuer := env.String(prefix+"_ISSUER", "")
-		if issuer == "" {
-			return cfg, fmt.Errorf("set %s_ISSUER to log in with the %s OpenID Connect provider, or remove it from OIDC_PROVIDERS", prefix, name)
-		}
 		cfg.Providers[social.Provider(name)] = ProviderConfig{
-			Issuer:                issuer,
+			BaseURL:               env.String(prefix+"_BASE_URL", ""),
+			Issuer:                env.String(prefix+"_ISSUER", ""),
 			ClientID:              env.String(prefix+"_CLIENT_ID", ""),
 			ClientSecret:          env.String(prefix+"_CLIENT_SECRET", ""),
 			RedirectURI:           env.String(prefix+"_REDIRECT_URI", ""),
@@ -169,6 +171,26 @@ func configFromEnv(env *config.Env) (Config, error) {
 	return cfg, nil
 }
 
+// resolve completes each provider's settings once the application has
+// changed them.
+func (c *Config) resolve() {
+	for name, provider := range c.Providers {
+		c.Providers[name] = provider.resolve()
+	}
+}
+
+// resolve returns the provider's settings with what they imply filled in.
+func (p ProviderConfig) resolve() ProviderConfig {
+	if p.BaseURL == "" {
+		// Before BaseURL, Issuer was where discovery began, and the
+		// document's issuer was what tokens were checked against.
+		p.BaseURL, p.Issuer = p.Issuer, ""
+	}
+	p.BaseURL = strings.TrimRight(p.BaseURL, "/")
+
+	return p
+}
+
 // validate checks the settings once the application has changed them.
 func (c *Config) validate() error {
 	for name, provider := range c.Providers {
@@ -177,8 +199,8 @@ func (c *Config) validate() error {
 			return fmt.Errorf("the provider name %q isn't a name: use letters, digits, dashes, and underscores", name)
 		case name == social.Google || name == social.GitHub || name == social.Microsoft:
 			return fmt.Errorf("the provider name %s is Laravel's: give the OpenID Connect provider a name of its own", name)
-		case provider.Issuer == "":
-			return fmt.Errorf("the %s provider has no Issuer: set %s_ISSUER", name, envPrefix(string(name)))
+		case provider.BaseURL == "":
+			return fmt.Errorf("the %s provider has no BaseURL: set %s_BASE_URL", name, envPrefix(string(name)))
 		case provider.TokenAuthMethod != "" && provider.TokenAuthMethod != "client_secret_basic" && provider.TokenAuthMethod != "client_secret_post":
 			return fmt.Errorf("the %s provider's token auth method is %q: use client_secret_basic or client_secret_post", name, provider.TokenAuthMethod)
 		}

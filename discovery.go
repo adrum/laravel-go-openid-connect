@@ -169,12 +169,11 @@ func (i *Issuer) Metadata(ctx context.Context) (*Metadata, error) {
 }
 
 // Discover fetches the discovery document from
-// {issuer}/.well-known/openid-configuration and keeps it, replacing what an
+// {BaseURL}/.well-known/openid-configuration and keeps it, replacing what an
 // earlier discovery found.
 //
-// It returns a [*social.ProviderError] when the issuer can't be reached, its
-// document can't be read or lacks a required endpoint, or the document names
-// another issuer (OpenID Connect Discovery 4.3).
+// It returns a [*social.ProviderError] when the issuer can't be reached, or
+// its document can't be read or lacks a required endpoint.
 func (i *Issuer) Discover(ctx context.Context) (*Metadata, error) {
 	asked := time.Now()
 	i.discovering.Lock()
@@ -189,14 +188,14 @@ func (i *Issuer) Discover(ctx context.Context) (*Metadata, error) {
 		return metadata, nil
 	}
 
-	url := strings.TrimRight(i.config.Issuer, "/") + "/.well-known/openid-configuration"
+	url := i.config.BaseURL + "/.well-known/openid-configuration"
 	var found Metadata
 	if err := i.getJSON(ctx, url, &found); err != nil {
 		return nil, i.error("couldn't read the discovery document at %s: %v", url, err)
 	}
 	switch {
-	case found.Issuer != i.config.Issuer:
-		return nil, i.error("the discovery document names the issuer %q, not %q", found.Issuer, i.config.Issuer)
+	case found.Issuer == "" && i.config.Issuer == "":
+		return nil, i.error("the discovery document names no issuer: set the provider's issuer")
 	case found.AuthorizationEndpoint == "" || found.TokenEndpoint == "":
 		return nil, i.error("the discovery document has no authorization or token endpoint")
 	case found.JWKSURI == "" && i.publicKey == nil:
@@ -309,6 +308,16 @@ func (i *Issuer) verify(ctx context.Context, token string) (*jws, error) {
 	}
 
 	return decoded, nil
+}
+
+// expectedIssuer is the iss claim the provider's tokens must have:
+// [ProviderConfig.Issuer], or else the discovery document's issuer.
+func (i *Issuer) expectedIssuer(metadata *Metadata) string {
+	if i.config.Issuer != "" {
+		return i.config.Issuer
+	}
+
+	return metadata.Issuer
 }
 
 // client returns the HTTP client that calls the provider.

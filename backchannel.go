@@ -115,7 +115,7 @@ func (i *Issuer) verifyLogoutToken(ctx context.Context, token string) (*Backchan
 	}
 
 	claims, now, leeway := verified.claims, date.Now(ctx), i.pkg.Leeway
-	check := claimsCheck{issuer: metadata.Issuer, clientID: i.config.ClientID, now: now, leeway: leeway}
+	check := claimsCheck{issuer: i.expectedIssuer(metadata), clientID: i.config.ClientID, now: now, leeway: leeway}
 	if err := check.check(claims); err != nil {
 		return nil, "", err
 	}

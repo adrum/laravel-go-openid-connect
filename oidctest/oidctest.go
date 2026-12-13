@@ -203,7 +203,7 @@ func (p *Provider) Env(name string) map[string]string {
 
 	return map[string]string{
 		"OIDC_PROVIDERS":          name,
-		prefix + "_ISSUER":        p.Issuer,
+		prefix + "_BASE_URL":      p.Issuer,
 		prefix + "_CLIENT_ID":     p.ClientID,
 		prefix + "_CLIENT_SECRET": p.ClientSecret,
 	}

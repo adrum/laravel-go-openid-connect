@@ -269,8 +269,8 @@ func (i *Issuer) callback(r *web.Request, metadata *Metadata) (pendingLogin, str
 	// RFC 9207: a callback naming another issuer came from a provider the
 	// user was sent to by mistake, or by an attacker mixing providers up.
 	switch iss, sent := query.Get("iss"), query.Has("iss"); {
-	case sent && iss != metadata.Issuer:
-		return pendingLogin{}, "", i.error("the callback names the issuer %q, not %q", iss, metadata.Issuer)
+	case sent && iss != i.expectedIssuer(metadata):
+		return pendingLogin{}, "", i.error("the callback names the issuer %q, not %q", iss, i.expectedIssuer(metadata))
 	case !sent && metadata.AuthorizationResponseIssParameterSupported:
 		return pendingLogin{}, "", i.error("the callback names no issuer, which the provider says it sends")
 	}
@@ -427,7 +427,7 @@ func (i *Issuer) verifyIDToken(ctx context.Context, metadata *Metadata, issued *
 	}
 	claims := token.claims
 	now := date.Now(ctx)
-	check := claimsCheck{issuer: metadata.Issuer, clientID: i.config.ClientID, now: now, leeway: i.pkg.Leeway, requireExp: true}
+	check := claimsCheck{issuer: i.expectedIssuer(metadata), clientID: i.config.ClientID, now: now, leeway: i.pkg.Leeway, requireExp: true}
 	if err := check.check(claims); err != nil {
 		return nil, invalid(err)
 	}
@@ -478,8 +478,8 @@ func (i *Issuer) userInfo(ctx context.Context, metadata *Metadata, accessToken s
 			return nil, i.error("the user info %v", err)
 		}
 		claims = token.claims
-		if iss, ok := claims["iss"]; ok && iss != metadata.Issuer {
-			return nil, i.error("the user info was issued by %v, not %q", iss, metadata.Issuer)
+		if iss, ok := claims["iss"]; ok && iss != i.expectedIssuer(metadata) {
+			return nil, i.error("the user info was issued by %v, not %q", iss, i.expectedIssuer(metadata))
 		}
 		if _, ok := claims["aud"]; ok && !slices.Contains(audiences(claims), i.config.ClientID) {
 			return nil, i.error("the user info isn't meant for this application")

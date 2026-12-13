@@ -1,6 +1,7 @@
 package oidc_test
 
 import (
+	"net/url"
 	"testing"
 	"time"
 
@@ -46,7 +47,7 @@ func TestAFailedRefreshKeepsTheDocumentFetchedBefore(t *testing.T) {
 	app := newApp(t, provider, func(cfg *oidc.Config) { cfg.DiscoveryTTL = time.Nanosecond })
 	app.login().AssertOK()
 
-	provider.ChangeDiscovery(func(d map[string]any) { d["issuer"] = "https://evil.example.com" })
+	provider.ChangeDiscovery(func(d map[string]any) { delete(d, "token_endpoint") })
 	app.login().AssertOK()
 }
 
@@ -62,20 +63,53 @@ func TestTheTickRefreshesDiscovery(t *testing.T) {
 		t.Fatalf("the tick fetched the discovery document %d times", n)
 	}
 
-	provider.ChangeDiscovery(func(d map[string]any) { d["issuer"] = "https://evil.example.com" })
+	provider.ChangeDiscovery(func(d map[string]any) { delete(d, "token_endpoint") })
 	if err := app.Tick("oidc:discover"); err == nil {
 		t.Fatal("the tick didn't report the failed discovery")
 	}
 }
 
-func TestADiscoveryDocumentForAnotherIssuerIsRefused(t *testing.T) {
+func TestTokensMustHaveTheDiscoveryDocumentsIssuer(t *testing.T) {
 	provider := oidctest.New(t)
-	provider.ChangeDiscovery(func(d map[string]any) { d["issuer"] = "https://evil.example.com" })
+	provider.ChangeDiscovery(func(d map[string]any) {
+		d["issuer"] = "https://evil.example.com"
+		d["authorization_response_iss_parameter_supported"] = false
+	})
 	app := newApp(t, provider, nil)
+	browser := app.WithoutRedirects()
+	location := browser.Get("/auth/acme/redirect").Header.Get("Location")
+	callback, err := provider.Authorize(location)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(callback)
+	query := u.Query()
+	query.Del("iss")
+	u.RawQuery = query.Encode()
 
-	assertProviderError(t, app.Get("/auth/acme/redirect"), `names the issuer "https://evil.example.com"`)
-	// Since it couldn't be discovered at startup, social login doesn't know it.
-	app.Get("/social/acme/redirect").AssertNotFound()
+	assertProviderError(t, browser.Get(u.RequestURI()), `was issued by "`+provider.Issuer+`", not "https://evil.example.com"`)
+}
+
+func TestTheIssuerOverridesTheDiscoveryDocuments(t *testing.T) {
+	provider := oidctest.New(t)
+	provider.ChangeDiscovery(func(d map[string]any) { d["issuer"] = "https://login.example.com/{tenant}" })
+	app := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_ISSUER": provider.Issuer}))
+
+	app.login().AssertOK()
+
+	provider.ChangeIDTokens(func(c map[string]any) { c["iss"] = "https://login.example.com/{tenant}" })
+	assertProviderError(t, app.login(), "was issued by")
+}
+
+func TestTheIssuerAloneIsTheBaseURL(t *testing.T) {
+	provider := oidctest.New(t)
+	env := provider.Env("acme")
+	app := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_BASE_URL": "", "ACME_ISSUER": env["ACME_BASE_URL"]}))
+
+	app.login().AssertOK()
+	if issuer, _ := oidc.From(app.Context()).Get("acme"); issuer.Config().BaseURL != provider.Issuer || issuer.Config().Issuer != "" {
+		t.Fatalf("the provider is %+v", issuer.Config())
+	}
 }
 
 func TestADiscoveryDocumentWithoutEndpointsIsRefused(t *testing.T) {
@@ -90,7 +124,7 @@ func TestAnUnreachableIssuerFails(t *testing.T) {
 	provider := oidctest.New(t)
 	app := newApp(t, provider, func(cfg *oidc.Config) {
 		acme := cfg.Providers["acme"]
-		acme.Issuer = "http://127.0.0.1:1"
+		acme.BaseURL = "http://127.0.0.1:1"
 		cfg.Providers["acme"] = acme
 		cfg.DiscoveryTimeout = time.Second
 	})
