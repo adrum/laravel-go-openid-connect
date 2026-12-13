@@ -57,6 +57,8 @@ ACME_CLIENT_SECRET=
 | `{PROVIDER}_JWT_PUBLIC_KEY` | none | A PEM public key or certificate that verifies tokens instead of the provider's JWKS. `\n` may be written out. `{PROVIDER}_PUBLIC_KEY` also works. |
 | `{PROVIDER}_CLOCK_SKEW` | `OIDC_LEEWAY` | Seconds the provider's clock may drift from yours, for `exp`, `nbf`, `iat` and `auth_time` |
 | `{PROVIDER}_CACHE_TTL` | `3600` | Seconds the discovery document and the keys are kept |
+| `{PROVIDER}_HTTP_TIMEOUT`, `{PROVIDER}_HTTP_CONNECT_TIMEOUT` | `10`, `5` | Seconds a request to the provider, and its connection, may take |
+| `{PROVIDER}_PROXY` | `HTTP_PROXY`, `HTTPS_PROXY` | The URL of a proxy for requests to the provider |
 | `{PROVIDER}_SOCIAL_PROVIDER` | `true` | Add the provider to social login (see below) |
 
 Register `https://your-app.test/auth/acme/callback` as the client's redirect URI with the provider. A provider without a base URL stops the application from starting.
@@ -74,7 +76,7 @@ oidc.New(func(cfg *oidc.Config) {
 })
 ```
 
-`Config` also holds how soon an unknown key may fetch the keys again (30 seconds), how old a logout token may be (ten minutes), the HTTP client, and the session store back-channel logout destroys sessions in.
+`Config` also holds how soon an unknown key may fetch the keys again (30 seconds), how old a logout token may be (ten minutes), and the session store back-channel logout destroys sessions in. For mutual TLS, a private CA or other transport needs, set an `*http.Client` as `ProviderConfig.HTTPClient`, or `Config.HTTPClient` for every provider; it replaces the timeouts and proxy.
 
 ## Usage
 
@@ -209,7 +211,6 @@ This package started from a [fork](https://github.com/adrum/socialite-provider-o
 - `azp`, `at_hash`, `auth_time` with `max_age`, the RFC 9207 `iss` callback parameter, and signed user info are checked too.
 - Back-channel logout is built in: the route, the token checks, replay protection, and the `sid` to session mapping that the fork's README asks you to build with a table.
 - Logout sends the login's ID token as `id_token_hint` without you storing it.
-- Not ported: the HTTP timeouts as separate settings (set `Config.HTTPClient`).
 
 ## Why not social.SocialProvider alone
 

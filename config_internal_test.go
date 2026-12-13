@@ -1,6 +1,7 @@
 package oidc
 
 import (
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,9 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 		"OIDC_LEEWAY":                      "30",
 		"ACME_ID_CLOCK_SKEW":               "2.5",
 		"ACME_ID_CACHE_TTL":                "600",
+		"ACME_ID_HTTP_TIMEOUT":             "3",
+		"ACME_ID_HTTP_CONNECT_TIMEOUT":     "0.5",
+		"ACME_ID_PROXY":                    "http://proxy.internal:3128",
 		"ACME_ID_BASE_URL":                 "https://id.example.com/",
 		"ACME_ID_ISSUER":                   "https://issuer.example.com",
 		"ACME_ID_CLIENT_ID":                "acme-client",
@@ -51,6 +55,15 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 	}
 	if acme.ClockSkew != 2500*time.Millisecond || acme.CacheTTL != 10*time.Minute {
 		t.Fatalf("acme-id's clock skew is %v and cache TTL %v", acme.ClockSkew, acme.CacheTTL)
+	}
+	if acme.HTTPTimeout != 3*time.Second || acme.HTTPConnectTimeout != 500*time.Millisecond || acme.Proxy != "http://proxy.internal:3128" {
+		t.Fatalf("acme-id's HTTP settings are %+v", acme)
+	}
+	if client := acme.newHTTPClient(); client.Timeout != 3*time.Second || client.Transport.(*http.Transport).Proxy == nil {
+		t.Fatalf("acme-id's client is %+v", client)
+	}
+	if okta := cfg.Providers["okta"]; okta.HTTPTimeout != 10*time.Second || okta.HTTPConnectTimeout != 5*time.Second {
+		t.Fatalf("okta's HTTP settings are %+v", okta)
 	}
 	if okta := cfg.Providers["okta"]; okta.ClockSkew != 30*time.Second || okta.CacheTTL != time.Hour {
 		t.Fatalf("okta's clock skew is %v and cache TTL %v", okta.ClockSkew, okta.CacheTTL)
@@ -105,6 +118,7 @@ func TestInvalidSettingsStopTheApplication(t *testing.T) {
 		"no base URL":          {"acme", ProviderConfig{}, "has no BaseURL"},
 		"an http base URL":     {"acme", ProviderConfig{BaseURL: "http://id.test"}, "must use https"},
 		"a base URL not a URL": {"acme", ProviderConfig{BaseURL: "id.test"}, "isn't a URL"},
+		"a proxy not a URL":    {"acme", ProviderConfig{BaseURL: "https://id.test", Proxy: "proxy"}, "proxy"},
 		"another auth method":  {"acme", ProviderConfig{BaseURL: "https://id.test", TokenAuthMethod: "private_key_jwt"}, "token auth method"},
 		"a public key not PEM": {"acme", ProviderConfig{BaseURL: "https://id.test", JWTPublicKey: "secret"}, "public key"},
 	} {

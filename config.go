@@ -52,8 +52,9 @@ type Config struct {
 	// provider it adds to social login, 10 seconds unless changed.
 	DiscoveryTimeout time.Duration
 
-	// HTTPClient sends the requests to the providers. When nil, a client
-	// with a 15-second timeout is used.
+	// HTTPClient sends the requests to every provider without an
+	// HTTPClient of its own, instead of a client with the provider's
+	// timeouts and proxy.
 	HTTPClient *http.Client
 	// SessionStore is where back-channel logout destroys sessions. When nil,
 	// it's the store of the StartSession middleware in the web group when
@@ -116,6 +117,20 @@ type ProviderConfig struct {
 	// refreshes every provider's document this often in server processes and
 	// queue workers. {PROVIDER}_CACHE_TTL sets it in seconds.
 	CacheTTL time.Duration
+	// HTTPTimeout bounds each request to the provider, 10 seconds unless
+	// set, and HTTPConnectTimeout its connection, 5 seconds unless set.
+	// {PROVIDER}_HTTP_TIMEOUT and {PROVIDER}_HTTP_CONNECT_TIMEOUT set them in
+	// seconds.
+	HTTPTimeout        time.Duration
+	HTTPConnectTimeout time.Duration
+	// Proxy is the URL of the proxy that requests to the provider go
+	// through, such as http://proxy.internal:3128. When empty, the
+	// HTTP_PROXY, HTTPS_PROXY, and NO_PROXY variables apply.
+	// {PROVIDER}_PROXY sets it.
+	Proxy string
+	// HTTPClient sends the requests to the provider instead of a client
+	// with its timeouts and proxy, such as for mutual TLS or a private CA.
+	HTTPClient *http.Client
 	// SkipSocialProvider leaves the provider out of social login, so
 	// social.Redirect and social.User don't know it and Register doesn't
 	// discover it at startup. {PROVIDER}_SOCIAL_PROVIDER=false sets it.
@@ -183,6 +198,9 @@ func configFromEnv(env *config.Env) (Config, error) {
 			SkipSocialProvider:    !env.Bool(prefix+"_SOCIAL_PROVIDER", true),
 			ClockSkew:             env.Value(prefix+"_CLOCK_SKEW", leeway, parseSeconds),
 			CacheTTL:              env.Value(prefix+"_CACHE_TTL", time.Hour, parseSeconds),
+			HTTPTimeout:           env.Value(prefix+"_HTTP_TIMEOUT", 10*time.Second, parseSeconds),
+			HTTPConnectTimeout:    env.Value(prefix+"_HTTP_CONNECT_TIMEOUT", 5*time.Second, parseSeconds),
+			Proxy:                 env.String(prefix+"_PROXY", ""),
 		}
 	}
 
@@ -209,6 +227,12 @@ func (p ProviderConfig) resolve() ProviderConfig {
 		p.CacheTTL = time.Hour
 	}
 	p.ClockSkew = max(p.ClockSkew, 0)
+	if p.HTTPTimeout <= 0 {
+		p.HTTPTimeout = 10 * time.Second
+	}
+	if p.HTTPConnectTimeout <= 0 {
+		p.HTTPConnectTimeout = 5 * time.Second
+	}
 
 	return p
 }
@@ -228,6 +252,11 @@ func (c *Config) validate() error {
 		}
 		if err := checkBaseURL(provider.BaseURL); err != nil {
 			return fmt.Errorf("the %s provider's base URL %v", name, err)
+		}
+		if provider.Proxy != "" {
+			if u, err := url.Parse(provider.Proxy); err != nil || u.Host == "" {
+				return fmt.Errorf("the %s provider's proxy %q isn't a URL", name, provider.Proxy)
+			}
 		}
 		if provider.JWTPublicKey != "" {
 			if _, err := parsePublicKey(provider.JWTPublicKey); err != nil {

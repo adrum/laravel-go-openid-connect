@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -112,6 +114,8 @@ type Issuer struct {
 	pkg    *Config
 	// publicKey is ProviderConfig.JWTPublicKey, parsed.
 	publicKey *signingKey
+	// httpClient calls the provider with its timeouts and proxy.
+	httpClient *http.Client
 
 	mu           sync.RWMutex
 	metadata     *Metadata
@@ -127,7 +131,7 @@ type Issuer struct {
 }
 
 func newIssuer(name social.Provider, provider ProviderConfig, pkg *Config) *Issuer {
-	issuer := &Issuer{name: name, config: provider, pkg: pkg}
+	issuer := &Issuer{name: name, config: provider, pkg: pkg, httpClient: provider.newHTTPClient()}
 	if provider.JWTPublicKey != "" {
 		// Config.validate has checked that it parses.
 		issuer.publicKey, _ = parsePublicKey(provider.JWTPublicKey)
@@ -328,16 +332,33 @@ func (i *Issuer) expectedIssuer(metadata *Metadata) string {
 	return metadata.Issuer
 }
 
-// client returns the HTTP client that calls the provider.
+// client returns the HTTP client that calls the provider:
+// [ProviderConfig.HTTPClient], else [Config.HTTPClient], else one with the
+// provider's timeouts and proxy.
 func (i *Issuer) client() *http.Client {
-	if i.pkg.HTTPClient != nil {
+	switch {
+	case i.config.HTTPClient != nil:
+		return i.config.HTTPClient
+	case i.pkg.HTTPClient != nil:
 		return i.pkg.HTTPClient
 	}
 
-	return defaultClient
+	return i.httpClient
 }
 
-var defaultClient = &http.Client{Timeout: 15 * time.Second}
+// newHTTPClient returns a client with the provider's timeouts and proxy.
+func (p ProviderConfig) newHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{Timeout: p.HTTPConnectTimeout, KeepAlive: 30 * time.Second}).DialContext
+	transport.TLSHandshakeTimeout = p.HTTPConnectTimeout
+	if p.Proxy != "" {
+		// Config.validate has checked that it parses.
+		proxy, _ := url.Parse(p.Proxy)
+		transport.Proxy = http.ProxyURL(proxy)
+	}
+
+	return &http.Client{Transport: transport, Timeout: p.HTTPTimeout}
+}
 
 // get fetches url and returns its body, failing on a status other than 2xx.
 func (i *Issuer) get(ctx context.Context, url string, header http.Header) ([]byte, error) {
