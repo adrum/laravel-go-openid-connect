@@ -6,8 +6,8 @@ import (
 
 	"go.laravel.com/laraveltest"
 
-	oidc "github.com/adrum/openid-connect-go"
-	"github.com/adrum/openid-connect-go/oidctest"
+	oidc "github.com/adrum/laravel-go-openid-connect"
+	"github.com/adrum/laravel-go-openid-connect/oidctest"
 )
 
 // endSession returns the query of the end session URL res redirects to.

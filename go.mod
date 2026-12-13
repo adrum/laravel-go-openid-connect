@@ -1,4 +1,4 @@
-module github.com/adrum/openid-connect-go
+module github.com/adrum/laravel-go-openid-connect
 
 go 1.27
 

@@ -11,7 +11,7 @@ import (
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/webtest"
 
-	"github.com/adrum/openid-connect-go/oidctest"
+	"github.com/adrum/laravel-go-openid-connect/oidctest"
 )
 
 const backchannelPath = "/auth/acme/backchannel-logout"

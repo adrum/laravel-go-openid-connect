@@ -12,18 +12,18 @@ An OpenID Connect client (relying party) for [Laravel for Go](https://go.laravel
 - Token revocation (RFC 7009)
 - `oidctest`, a fake provider for your tests
 
-It's the Go sibling of [laravel-openid-connect](https://github.com/adrum/openid-connect-rust) for Laravel for Rust, and uses the same variables.
+It's the Go sibling of [laravel-openid-connect](https://github.com/adrum/laravel-rust-openid-connect) for Laravel for Rust, and uses the same variables.
 
 ## Install
 
 ```shell
-go get github.com/adrum/openid-connect-go
+go get github.com/adrum/laravel-go-openid-connect
 ```
 
 In `bootstrap/app.go`, install the package:
 
 ```go
-import oidc "github.com/adrum/openid-connect-go"
+import oidc "github.com/adrum/laravel-go-openid-connect"
 
 Packages: []laravel.Package{
 	oidc.New(),
@@ -177,7 +177,7 @@ If ending the sessions or a listener fails, the endpoint answers `400` and forge
 `oidctest` is a fake provider on an `httptest` server, with discovery, JWKS, authorization, token, user info, end session and revocation endpoints. Point the application at it with its `Env`, and log in through your routes with `Login`:
 
 ```go
-import "github.com/adrum/openid-connect-go/oidctest"
+import "github.com/adrum/laravel-go-openid-connect/oidctest"
 
 func TestPeopleCanLogInWithAcme(t *testing.T) {
 	provider := oidctest.New(t, oidctest.WithUser(oidctest.User{

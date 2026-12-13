@@ -6,7 +6,7 @@ import (
 	"go.laravel.com/auth/social"
 	"go.laravel.com/laraveltest"
 
-	"github.com/adrum/openid-connect-go/oidctest"
+	"github.com/adrum/laravel-go-openid-connect/oidctest"
 )
 
 func TestProvidersWorkWithSocialLogin(t *testing.T) {

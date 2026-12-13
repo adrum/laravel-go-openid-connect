@@ -12,8 +12,8 @@ import (
 	"go.laravel.com/auth/social"
 	"go.laravel.com/laraveltest"
 
-	oidc "github.com/adrum/openid-connect-go"
-	"github.com/adrum/openid-connect-go/oidctest"
+	oidc "github.com/adrum/laravel-go-openid-connect"
+	"github.com/adrum/laravel-go-openid-connect/oidctest"
 )
 
 func parseDuration(t *testing.T, value string) time.Duration {

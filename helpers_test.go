@@ -16,8 +16,8 @@ import (
 	"go.laravel.com/web"
 	"go.laravel.com/webtest"
 
-	oidc "github.com/adrum/openid-connect-go"
-	"github.com/adrum/openid-connect-go/oidctest"
+	oidc "github.com/adrum/laravel-go-openid-connect"
+	"github.com/adrum/laravel-go-openid-connect/oidctest"
 )
 
 // app is a host application with OpenID Connect logins.
