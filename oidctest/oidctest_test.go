@@ -103,6 +103,7 @@ func TestTheProviderRefusesBadAuthorizationRequests(t *testing.T) {
 		"no redirect URI": func(q url.Values) { q.Del("redirect_uri") },
 		"no openid scope": func(q url.Values) { q.Set("scope", "email") },
 		"plain PKCE":      func(q url.Values) { q.Set("code_challenge_method", "plain") },
+		"no PKCE":         func(q url.Values) { q.Del("code_challenge"); q.Del("code_challenge_method") },
 		"another flow":    func(q url.Values) { q.Set("response_type", "token") },
 	} {
 		if _, err := p.Authorize(authorizeURL(p, change)); err == nil {
@@ -115,6 +116,32 @@ func TestTheProviderRefusesBadAuthorizationRequests(t *testing.T) {
 	denied, err := p.Deny(authorizeURL(p, nil))
 	if err != nil || !strings.Contains(denied, "error=access_denied") {
 		t.Fatalf("Deny returned %s, %v", denied, err)
+	}
+}
+
+func TestPKCECanBeOptional(t *testing.T) {
+	p := oidctest.New(t, oidctest.WithPKCEOptional())
+	withoutPKCE := func(q url.Values) {
+		q.Del("code_challenge")
+		q.Del("code_challenge_method")
+	}
+	callback, err := p.Authorize(authorizeURL(p, withoutPKCE))
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {codeFrom(t, callback)}, "redirect_uri": {"https://app.test/callback"}}
+	if status, body := exchange(t, p, form); status != http.StatusOK {
+		t.Fatalf("the exchange answered %d: %v", status, body)
+	}
+
+	// A verifier for a code without a challenge is refused.
+	callback, _ = p.Authorize(authorizeURL(p, withoutPKCE))
+	form = url.Values{"grant_type": {"authorization_code"}, "code": {codeFrom(t, callback)}, "redirect_uri": {"https://app.test/callback"}, "code_verifier": {"guess"}}
+	if status, _ := exchange(t, p, form); status != http.StatusBadRequest {
+		t.Fatalf("the exchange answered %d", status)
+	}
+	if _, err := p.Authorize(authorizeURL(p, func(q url.Values) { q.Set("code_challenge_method", "plain") })); err == nil {
+		t.Fatal("plain PKCE was authorized")
 	}
 }
 

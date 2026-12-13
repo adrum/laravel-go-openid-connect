@@ -41,6 +41,17 @@ type Options struct {
 	// It's rounded to seconds, and zero doesn't send max_age; to always
 	// authenticate again, set Params' prompt to login.
 	MaxAge time.Duration
+	// Stateless sends no state and no nonce, for a callback that
+	// [CallbackOptions.Stateless] completes without checking them. That's
+	// safe for the code flow, whose code PKCE binds to this login, but
+	// PKCE's verifier still needs a session unless WithoutPKCE is set too.
+	Stateless bool
+	// WithoutPKCE sends no code challenge, for a provider that refuses
+	// PKCE or a stateless login without a session.
+	WithoutPKCE bool
+	// WithoutNonce sends no nonce, so the callback checks none.
+	// [ProviderConfig.SkipNonce] does this for every login.
+	WithoutNonce bool
 }
 
 // reserved are the parameters the login sets on the authorization URL.
@@ -79,8 +90,8 @@ func Redirect(r *web.Request, provider social.Provider) *web.Response {
 //
 //	return oidc.RedirectWith(r, "acme", oidc.Options{Params: url.Values{"prompt": {"login"}}})
 //
-// It panics if [Options.Params] sets a reserved parameter or if r has no
-// session.
+// It panics if [Options.Params] sets a reserved parameter, or if r has no
+// session and the login keeps a state, nonce, or PKCE verifier.
 func RedirectWith(r *web.Request, provider social.Provider, options Options) *web.Response {
 	for name := range options.Params {
 		if slices.Contains(reserved, name) {
@@ -100,40 +111,56 @@ func RedirectWith(r *web.Request, provider social.Provider, options Options) *we
 	}
 
 	login := pendingLogin{
-		State:       rand.Text(),
-		Verifier:    rand.Text() + rand.Text(),
-		Nonce:       rand.Text(),
 		CallbackURL: callbackURL(r, provider, issuer.config.RedirectURI),
 		MaxAge:      int64(options.MaxAge.Round(time.Second) / time.Second),
+	}
+	if !options.Stateless {
+		login.State = rand.Text()
+		if !options.WithoutNonce && !issuer.config.SkipNonce {
+			login.Nonce = rand.Text()
+		}
+	}
+	if !options.WithoutPKCE {
+		login.Verifier = rand.Text() + rand.Text()
+	}
+	pending := login.State != "" || login.Verifier != ""
+	if pending && !r.HasSession() {
+		panic("oidc: the login keeps its state, nonce, and PKCE verifier in the session, and the request has none: add the web middleware, or set Stateless and WithoutPKCE")
 	}
 	authorize, err := url.Parse(metadata.AuthorizationEndpoint)
 	if err != nil {
 		return web.Fail(issuer.error("the authorization endpoint is invalid: %v", err))
 	}
 	scopes := addScopes(issuer.config.scopes(), options.Scopes)
-	challenge := sha256.Sum256([]byte(login.Verifier))
 
 	// The endpoint may carry parameters of its own, which the login's join.
 	query := authorize.Query()
 	maps.Copy(query, options.Params)
 	for name, value := range map[string]string{
-		"client_id":             issuer.config.ClientID,
-		"redirect_uri":          login.CallbackURL,
-		"response_type":         "code",
-		"scope":                 strings.Join(scopes, " "),
-		"state":                 login.State,
-		"code_challenge":        base64.RawURLEncoding.EncodeToString(challenge[:]),
-		"code_challenge_method": "S256",
-		"nonce":                 login.Nonce,
+		"client_id":     issuer.config.ClientID,
+		"redirect_uri":  login.CallbackURL,
+		"response_type": "code",
+		"scope":         strings.Join(scopes, " "),
+		"state":         login.State,
+		"nonce":         login.Nonce,
 	} {
-		query.Set(name, value)
+		if value != "" {
+			query.Set(name, value)
+		}
+	}
+	if login.Verifier != "" {
+		challenge := sha256.Sum256([]byte(login.Verifier))
+		query.Set("code_challenge", base64.RawURLEncoding.EncodeToString(challenge[:]))
+		query.Set("code_challenge_method", "S256")
 	}
 	if login.MaxAge > 0 {
 		query.Set("max_age", strconv.FormatInt(login.MaxAge, 10))
 	}
 	authorize.RawQuery = query.Encode()
 
-	r.Session().Put(pendingKey(provider), login)
+	if pending {
+		r.Session().Put(pendingKey(provider), login)
+	}
 
 	return inertia.Location(authorize.String())
 }
@@ -177,6 +204,10 @@ type Login struct {
 
 // CallbackOptions customizes how [CallbackWith] completes a login.
 type CallbackOptions struct {
+	// Stateless completes a login that [Options.Stateless] started, without
+	// checking a state or nonce. When the request has a session, the login's
+	// PKCE verifier is still read from it.
+	Stateless bool
 	// IssuerValidator compares the iss claim of this login's tokens with
 	// the expected issuer, instead of [ProviderConfig.IssuerValidator].
 	IssuerValidator IssuerValidator
@@ -246,7 +277,7 @@ func CallbackWith(r *web.Request, provider social.Provider, options CallbackOpti
 		return nil, err
 	}
 	validator := issuerValidator(options.IssuerValidator, issuer.config.IssuerValidator)
-	pending, code, err := issuer.callback(r, metadata, validator)
+	pending, code, err := issuer.callback(r, metadata, validator, options.Stateless)
 	if err != nil {
 		return nil, err
 	}
@@ -291,13 +322,15 @@ func CallbackWith(r *web.Request, provider social.Provider, options CallbackOpti
 		TokenResponse: issued.raw,
 	}
 
-	r.Session().Put(loginKey, sessionLogin{
-		Provider: provider,
-		Subject:  profile.ID,
-		SID:      login.SID,
-		IDToken:  login.IDToken,
-		At:       now.Unix(),
-	})
+	if r.HasSession() {
+		r.Session().Put(loginKey, sessionLogin{
+			Provider: provider,
+			Subject:  profile.ID,
+			SID:      login.SID,
+			IDToken:  login.IDToken,
+			At:       now.Unix(),
+		})
+	}
 
 	return login, nil
 }
@@ -305,14 +338,26 @@ func CallbackWith(r *web.Request, provider social.Provider, options CallbackOpti
 // callback checks the callback's state against the session's pending login,
 // consumes the pending login once its state matches, and returns it with
 // the callback's code.
-func (i *Issuer) callback(r *web.Request, metadata *Metadata, validator IssuerValidator) (pendingLogin, string, error) {
-	s := r.Session()
-	login, ok := s.Value[pendingLogin](pendingKey(i.name))
+func (i *Issuer) callback(r *web.Request, metadata *Metadata, validator IssuerValidator, stateless bool) (pendingLogin, string, error) {
+	var login pendingLogin
+	var ok bool
+	if r.HasSession() {
+		login, ok = r.Session().Value[pendingLogin](pendingKey(i.name))
+	}
 	query := r.URL.Query()
-	if !ok || subtle.ConstantTimeCompare([]byte(query.Get("state")), []byte(login.State)) != 1 {
+	switch {
+	case stateless:
+		// Neither state nor nonce is checked, so none must be.
+		login.State, login.Nonce = "", ""
+		if !ok {
+			login.CallbackURL = callbackURL(r, i.name, i.config.RedirectURI)
+		}
+	case !ok || login.State == "" || subtle.ConstantTimeCompare([]byte(query.Get("state")), []byte(login.State)) != 1:
 		return pendingLogin{}, "", social.ErrInvalidState
 	}
-	s.Forget(pendingKey(i.name))
+	if ok {
+		r.Session().Forget(pendingKey(i.name))
+	}
 
 	// RFC 9207: a callback naming another issuer came from a provider the
 	// user was sent to by mistake, or by an attacker mixing providers up.
@@ -377,10 +422,12 @@ func (t *tokens) token(now time.Time) social.Token {
 // exchange trades the callback's code for the provider's tokens.
 func (i *Issuer) exchange(ctx context.Context, metadata *Metadata, login pendingLogin, code string) (*tokens, error) {
 	form := url.Values{
-		"grant_type":    {"authorization_code"},
-		"code":          {code},
-		"redirect_uri":  {login.CallbackURL},
-		"code_verifier": {login.Verifier},
+		"grant_type":   {"authorization_code"},
+		"code":         {code},
+		"redirect_uri": {login.CallbackURL},
+	}
+	if login.Verifier != "" {
+		form.Set("code_verifier", login.Verifier)
 	}
 	status, body, err := i.postForm(ctx, metadata, metadata.TokenEndpoint, form)
 	if err != nil {
@@ -492,7 +539,7 @@ func (i *Issuer) verifyIDToken(ctx context.Context, metadata *Metadata, issued *
 	if text(claims, "sub") == "" {
 		return nil, invalid(errors.New("has no sub"))
 	}
-	if subtle.ConstantTimeCompare([]byte(text(claims, "nonce")), []byte(login.Nonce)) != 1 {
+	if login.Nonce != "" && subtle.ConstantTimeCompare([]byte(text(claims, "nonce")), []byte(login.Nonce)) != 1 {
 		return nil, invalid(errors.New("has another nonce than the login's"))
 	}
 	if login.MaxAge > 0 {

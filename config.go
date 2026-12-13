@@ -92,6 +92,9 @@ type ProviderConfig struct {
 	// scope. openid is always asked for. {PROVIDER}_SCOPES sets them,
 	// separated by whitespace or commas.
 	Scopes []string
+	// SkipNonce sends no nonce with logins, so their callbacks check none.
+	// {PROVIDER}_USE_NONCE=false sets it.
+	SkipNonce bool
 	// EmailClaims are the claims the user's email address is read from, the
 	// first that holds one winning, email unless set.
 	// {PROVIDER}_EMAIL_CLAIMS sets them, separated by whitespace or commas.
@@ -250,6 +253,7 @@ func configFromEnv(env *config.Env) (Config, error) {
 			RedirectURI:           env.String(prefix+"_REDIRECT_URI", ""),
 			Scopes:                splitList(env.String(prefix+"_SCOPES", "")),
 			UserInfo:              env.Value(prefix+"_USER_INFO", UserInfoWithoutEmail, parseUserInfoMode),
+			SkipNonce:             !env.Bool(prefix+"_USE_NONCE", true),
 			EmailClaims:           splitList(env.String(prefix+"_EMAIL_CLAIMS", "")),
 			RequireEmail:          env.Bool(prefix+"_REQUIRE_EMAIL", false),
 			PostLogoutRedirectURI: env.String(prefix+"_POST_LOGOUT_REDIRECT_URI", ""),

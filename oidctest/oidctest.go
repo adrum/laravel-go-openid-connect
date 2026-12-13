@@ -109,6 +109,7 @@ type Provider struct {
 	userInfoHooks  []func(claims map[string]any)
 	discoveryHooks []func(document map[string]any)
 	userInfoJWT    bool
+	pkceOptional   bool
 }
 
 // A grant is an authorization code waiting for the token endpoint.
@@ -135,6 +136,13 @@ func WithAlgorithm(alg string) Option {
 // client-secret unless set. An empty secret makes it a public client.
 func WithClient(id, secret string) Option {
 	return func(p *Provider) { p.ClientID, p.ClientSecret = id, secret }
+}
+
+// WithPKCEOptional makes the provider accept authorization requests without
+// a code challenge, as a provider that doesn't require PKCE does. A request
+// with one is still checked.
+func WithPKCEOptional() Option {
+	return func(p *Provider) { p.pkceOptional = true }
 }
 
 // WithUser sets who signs in, as [Provider.SetUser] does.
@@ -418,7 +426,8 @@ func (p *Provider) callbackFrom(browser Browser, redirectPath string, answer fun
 // Authorize answers an authorization request as the provider does when
 // [Provider.User] approves it, and returns the callback URL with the code.
 // It returns an error for a request the provider would refuse: another
-// client, no redirect_uri or openid scope, or no S256 code challenge.
+// client, no redirect_uri or openid scope, or no S256 code challenge unless
+// [WithPKCEOptional].
 func (p *Provider) Authorize(authorizeURL string) (string, error) {
 	query, err := p.authorizationRequest(authorizeURL)
 	if err != nil {
@@ -470,7 +479,8 @@ func (p *Provider) authorizationRequest(authorizeURL string) (url.Values, error)
 		return nil, errors.New("the authorization request's response_type isn't code")
 	case !slices.Contains(strings.Fields(query.Get("scope")), "openid"):
 		return nil, errors.New("the authorization request doesn't ask for the openid scope")
-	case query.Get("code_challenge") == "" || query.Get("code_challenge_method") != "S256":
+	case query.Get("code_challenge") == "" && !p.pkceOptional,
+		query.Has("code_challenge") && query.Get("code_challenge_method") != "S256":
 		return nil, errors.New("the authorization request has no S256 code challenge")
 	}
 
@@ -628,7 +638,8 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "The redirect_uri doesn't match.")
 
 		return
-	case base64.RawURLEncoding.EncodeToString(challenge[:]) != issued.challenge:
+	case issued.challenge != "" && base64.RawURLEncoding.EncodeToString(challenge[:]) != issued.challenge,
+		issued.challenge == "" && r.PostForm.Has("code_verifier"):
 		oauthError(w, http.StatusBadRequest, "invalid_grant", "The code_verifier doesn't match.")
 
 		return

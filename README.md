@@ -51,6 +51,7 @@ ACME_CLIENT_SECRET=
 | `{PROVIDER}_CLIENT_ID`, `{PROVIDER}_CLIENT_SECRET` | none | Without a client ID, logins fail with `social.ErrNotConfigured`. Without a secret, the client is public and relies on PKCE. |
 | `{PROVIDER}_REDIRECT_URI` | `/auth/{provider}/callback` | A path resolves against `APP_URL` |
 | `{PROVIDER}_SCOPES` | `openid email profile` | Replaces the defaults, separated by whitespace or commas. `openid` is always sent. |
+| `{PROVIDER}_USE_NONCE` | `true` | Send a `nonce` with each login and check it in the ID token |
 | `{PROVIDER}_EMAIL_CLAIMS` | `email` | The claims the email address is read from, the first that has one winning |
 | `{PROVIDER}_REQUIRE_EMAIL` | `false` | Refuse a login without an email address with `oidc.ErrNoEmail` (HTTP 403) |
 | `{PROVIDER}_USER_INFO` | `true` | Merge the user info endpoint's claims into the profile when the ID token has no email address; `always` to merge them on every login, `false` never |
@@ -131,6 +132,21 @@ return oidc.RedirectWith(r, "acme", oidc.Options{
 	MaxAge: 5 * time.Minute,
 })
 ```
+
+### Stateless logins and PKCE
+
+The login's `state`, PKCE verifier and `nonce` live in the session between the redirect and the callback. To go without some of them:
+
+- `Options.Stateless` sends no `state` or `nonce`, and `CallbackOptions.Stateless` completes the login without checking them. That's safe for the code flow, whose code PKCE binds to the login, and PKCE still works when the request has a session.
+- With no session at all, add `Options.WithoutPKCE`:
+
+```go
+return oidc.RedirectWith(r, "acme", oidc.Options{Stateless: true, WithoutPKCE: true})
+
+profile, err := oidc.UserWith(r, "acme", oidc.CallbackOptions{Stateless: true})
+```
+
+`Options.WithoutNonce` leaves out the `nonce` alone, as `{PROVIDER}_USE_NONCE=false` does for every login.
 
 ### Issuer validators
 
@@ -218,7 +234,7 @@ func TestPeopleCanLogInWithAcme(t *testing.T) {
 }
 ```
 
-The provider checks the client, the redirect URI and PKCE like a real one. `ChangeIDTokens`, `ChangeIDTokenHeaders`, `ChangeUserInfo` and `ChangeDiscovery` change what it sends, `RotateKeys` rotates its key, `LoginDenied` cancels at the provider, `LogoutToken` makes a signed back-channel logout token for your back-channel route, and `Requests`, `EndSessions` and `Revoked` say what the application asked of it. It signs with RS256 unless you pass `oidctest.WithAlgorithm`.
+The provider checks the client, the redirect URI and PKCE like a real one; `oidctest.WithPKCEOptional` lets logins go without PKCE. `ChangeIDTokens`, `ChangeIDTokenHeaders`, `ChangeUserInfo` and `ChangeDiscovery` change what it sends, `RotateKeys` rotates its key, `LoginDenied` cancels at the provider, `LogoutToken` makes a signed back-channel logout token for your back-channel route, and `Requests`, `EndSessions` and `Revoked` say what the application asked of it. It signs with RS256 unless you pass `oidctest.WithAlgorithm`.
 
 For routes that use `social.User`, `client.FakeSocial` works as for any provider.
 
@@ -226,7 +242,6 @@ For routes that use `social.User`, `client.FakeSocial` works as for any provider
 
 This package started from a [fork](https://github.com/adrum/socialite-provider-oidc) of the Socialite provider, and keeps its checks:
 
-- Discovery, PKCE and `nonce` are always on.
 - Several providers, each named, instead of one `openidconnect` driver.
 - RS*, PS*, ES* and EdDSA, but never `none` or HMAC, and the algorithm comes from the token's header only when the key fits it.
 - `azp`, `at_hash`, `auth_time` with `max_age`, the RFC 9207 `iss` callback parameter, and signed user info are checked too.

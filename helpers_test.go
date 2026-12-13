@@ -57,6 +57,8 @@ func (e *events) failWith(err error) {
 //	GET /social/{provider}/redirect, /social/{provider}/callback   social login
 //	GET /me   the session's user, or 401
 //	GET /logout/{provider}   oidc.Logout, then the session ends
+//	GET /bare/{provider}/redirect, /bare/{provider}/callback   a stateless
+//	    login without PKCE or a session
 func newApp(t *testing.T, provider *oidctest.Provider, configure func(cfg *oidc.Config), with ...laraveltest.Option) *app {
 	t.Helper()
 
@@ -78,7 +80,19 @@ func newApp(t *testing.T, provider *oidctest.Provider, configure func(cfg *oidc.
 
 			return logouts.fail
 		})},
-		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+		Routes: laravel.Routes{Bare: func(route *routing.Router, _ *config.Config) {
+			route.Get("/bare/{provider}/redirect", func(r *web.Request) *web.Response {
+				return oidc.RedirectWith(r, social.Provider(r.PathValue("provider")), oidc.Options{Stateless: true, WithoutPKCE: true})
+			})
+			route.Get("/bare/{provider}/callback", func(r *web.Request) *web.Response {
+				profile, err := oidc.UserWith(r, social.Provider(r.PathValue("provider")), oidc.CallbackOptions{Stateless: true})
+				if err != nil {
+					return web.Fail(err)
+				}
+
+				return web.JSON(map[string]any{"id": profile.ID})
+			})
+		}, Web: func(route *routing.Router, _ *config.Config) {
 			route.Get("/auth/{provider}/redirect", func(r *web.Request) *web.Response {
 				options := oidc.Options{}
 				if scope := r.URL.Query().Get("scope"); scope != "" {
@@ -87,6 +101,9 @@ func newApp(t *testing.T, provider *oidctest.Provider, configure func(cfg *oidc.
 				if maxAge := r.URL.Query().Get("max_age"); maxAge != "" {
 					options.MaxAge = parseDuration(t, maxAge)
 				}
+				options.Stateless = r.URL.Query().Has("stateless")
+				options.WithoutPKCE = r.URL.Query().Has("without_pkce")
+				options.WithoutNonce = r.URL.Query().Has("without_nonce")
 
 				return oidc.RedirectWith(r, social.Provider(r.PathValue("provider")), options)
 			})
