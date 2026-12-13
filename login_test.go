@@ -426,12 +426,15 @@ func TestAPublicClientUsesPKCEAlone(t *testing.T) {
 func TestAConfiguredPublicKeyVerifiesTokensWithoutAJWKS(t *testing.T) {
 	provider := oidctest.New(t, oidctest.WithAlgorithm("ES384"))
 	provider.ChangeDiscovery(func(d map[string]any) { delete(d, "jwks_uri") })
-	app := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_PUBLIC_KEY": strings.ReplaceAll(provider.PublicKeyPEM(), "\n", `\n`)}))
+	app := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_JWT_PUBLIC_KEY": strings.ReplaceAll(provider.PublicKeyPEM(), "\n", `\n`)}))
 
 	app.login().AssertOK()
 	if n := provider.Requests("/jwks"); n != 0 {
 		t.Fatalf("the JWKS had %d requests", n)
 	}
+	// The variable's earlier name still works.
+	before := newApp(t, provider, nil, laraveltest.Env(map[string]string{"ACME_PUBLIC_KEY": provider.PublicKeyPEM()}))
+	before.login().AssertOK()
 
 	provider.RotateKeys()
 	assertProviderError(t, app.login(), "invalid signature")

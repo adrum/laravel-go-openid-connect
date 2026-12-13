@@ -103,11 +103,11 @@ type ProviderConfig struct {
 	// first of those the provider advertises is used, preferring basic.
 	// {PROVIDER}_TOKEN_AUTH_METHOD sets it.
 	TokenAuthMethod string
-	// PublicKey is a PEM public key or certificate that verifies the
+	// JWTPublicKey is a PEM public key or certificate that verifies the
 	// provider's tokens instead of the keys at its jwks_uri, for providers
-	// that publish none. {PROVIDER}_PUBLIC_KEY sets it; "\n" may be written
-	// out.
-	PublicKey string
+	// that publish none. {PROVIDER}_JWT_PUBLIC_KEY sets it, or
+	// {PROVIDER}_PUBLIC_KEY as before; "\n" may be written out.
+	JWTPublicKey string
 	// SkipSocialProvider leaves the provider out of social login, so
 	// social.Redirect and social.User don't know it and Register doesn't
 	// discover it at startup. {PROVIDER}_SOCIAL_PROVIDER=false sets it.
@@ -163,7 +163,7 @@ func configFromEnv(env *config.Env) (Config, error) {
 			SkipUserInfo:          !env.Bool(prefix+"_USER_INFO", true),
 			PostLogoutRedirectURI: env.String(prefix+"_POST_LOGOUT_REDIRECT_URI", ""),
 			TokenAuthMethod:       env.String(prefix+"_TOKEN_AUTH_METHOD", ""),
-			PublicKey:             env.String(prefix+"_PUBLIC_KEY", ""),
+			JWTPublicKey:          env.String(prefix+"_JWT_PUBLIC_KEY", env.String(prefix+"_PUBLIC_KEY", "")),
 			SkipSocialProvider:    !env.Bool(prefix+"_SOCIAL_PROVIDER", true),
 		}
 	}
@@ -204,8 +204,8 @@ func (c *Config) validate() error {
 		case provider.TokenAuthMethod != "" && provider.TokenAuthMethod != "client_secret_basic" && provider.TokenAuthMethod != "client_secret_post":
 			return fmt.Errorf("the %s provider's token auth method is %q: use client_secret_basic or client_secret_post", name, provider.TokenAuthMethod)
 		}
-		if provider.PublicKey != "" {
-			if _, err := parsePublicKey(provider.PublicKey); err != nil {
+		if provider.JWTPublicKey != "" {
+			if _, err := parsePublicKey(provider.JWTPublicKey); err != nil {
 				return fmt.Errorf("the %s provider's public key %v", name, err)
 			}
 		}

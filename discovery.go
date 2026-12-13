@@ -110,7 +110,7 @@ type Issuer struct {
 	name   social.Provider
 	config ProviderConfig
 	pkg    *Config
-	// publicKey is ProviderConfig.PublicKey, parsed.
+	// publicKey is ProviderConfig.JWTPublicKey, parsed.
 	publicKey *signingKey
 
 	mu           sync.RWMutex
@@ -128,9 +128,9 @@ type Issuer struct {
 
 func newIssuer(name social.Provider, provider ProviderConfig, pkg *Config) *Issuer {
 	issuer := &Issuer{name: name, config: provider, pkg: pkg}
-	if provider.PublicKey != "" {
+	if provider.JWTPublicKey != "" {
 		// Config.validate has checked that it parses.
-		issuer.publicKey, _ = parsePublicKey(provider.PublicKey)
+		issuer.publicKey, _ = parsePublicKey(provider.JWTPublicKey)
 	}
 
 	return issuer

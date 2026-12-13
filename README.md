@@ -54,7 +54,7 @@ ACME_CLIENT_SECRET=
 | `{PROVIDER}_USER_INFO` | `true` | Merge the user info endpoint's claims into the profile |
 | `{PROVIDER}_POST_LOGOUT_REDIRECT_URI` | none | Where the provider sends users after logout |
 | `{PROVIDER}_TOKEN_AUTH_METHOD` | what the provider advertises, preferring basic | `client_secret_basic` or `client_secret_post` |
-| `{PROVIDER}_PUBLIC_KEY` | none | A PEM public key or certificate that verifies tokens instead of the provider's JWKS. `\n` may be written out. |
+| `{PROVIDER}_JWT_PUBLIC_KEY` | none | A PEM public key or certificate that verifies tokens instead of the provider's JWKS. `\n` may be written out. `{PROVIDER}_PUBLIC_KEY` also works. |
 | `{PROVIDER}_SOCIAL_PROVIDER` | `true` | Add the provider to social login (see below) |
 
 Register `https://your-app.test/auth/acme/callback` as the client's redirect URI with the provider. A provider without a base URL stops the application from starting.
@@ -201,7 +201,7 @@ For routes that use `social.User`, `client.FakeSocial` works as for any provider
 
 This package started from a [fork](https://github.com/adrum/socialite-provider-oidc) of the Socialite provider, and keeps its checks:
 
-- Discovery, PKCE and `nonce` are always on. ID token signatures are always verified, against the JWKS or `{PROVIDER}_PUBLIC_KEY`; there's no `verify_jwt` switch.
+- Discovery, PKCE and `nonce` are always on. ID token signatures are always verified, against the JWKS or `{PROVIDER}_JWT_PUBLIC_KEY`; there's no `verify_jwt` switch.
 - Several providers, each named, instead of one `openidconnect` driver.
 - RS*, PS*, ES* and EdDSA, but never `none` or HMAC, and the algorithm comes from the token's header only when the key fits it.
 - `azp`, `at_hash`, `auth_time` with `max_age`, the RFC 9207 `iss` callback parameter, and signed user info are checked too.

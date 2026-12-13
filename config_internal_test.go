@@ -83,7 +83,7 @@ func TestInvalidSettingsStopTheApplication(t *testing.T) {
 		"Laravel's name":       {social.Google, ProviderConfig{BaseURL: "https://id.test"}, "is Laravel's"},
 		"no base URL":          {"acme", ProviderConfig{}, "has no BaseURL"},
 		"another auth method":  {"acme", ProviderConfig{BaseURL: "https://id.test", TokenAuthMethod: "private_key_jwt"}, "token auth method"},
-		"a public key not PEM": {"acme", ProviderConfig{BaseURL: "https://id.test", PublicKey: "secret"}, "public key"},
+		"a public key not PEM": {"acme", ProviderConfig{BaseURL: "https://id.test", JWTPublicKey: "secret"}, "public key"},
 	} {
 		cfg := Config{Providers: map[social.Provider]ProviderConfig{test.name: test.provider}}
 		if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), test.reason) {
