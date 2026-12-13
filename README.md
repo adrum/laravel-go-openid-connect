@@ -2,17 +2,17 @@
 
 An OpenID Connect client (relying party) for [Laravel for Go](https://go.laravel.com)'s social login. Each provider you name is configured from its issuer's discovery document, and its logins are checked the way OpenID Connect asks:
 
-- Discovery from `{base_url}/.well-known/openid-configuration`, cached with the keys and refreshed hourly
-- The authorization code flow with `state`, PKCE (`S256`) and a `nonce`, all kept in the session
+- Discovery from `{base_url}/.well-known/openid-configuration`, cached with the keys for an hour, and built-in kinds for Entra ID, Keycloak, Auth0, Okta, Google and Telegram
+- The authorization code flow with `state`, PKCE (`S256`) and a `nonce`, all kept in the session, each of which a login may go without
 - ID tokens verified against the provider's JWKS: RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512 and EdDSA, checked against an allow list rather than chosen by the token, with keys fetched again when the provider rotates them
-- ID token checks: `iss`, `aud`, `azp`, `exp`, `iat`, `nbf` (with leeway), `nonce`, `at_hash`, and `auth_time` when you ask for a `max_age`
+- ID token checks: `iss` (with pluggable issuer validators), `aud`, `azp`, `exp`, `iat`, `nbf` (with clock skew), `nonce`, `at_hash`, `sub`, and `auth_time` when you ask for a `max_age`
 - User info claims merged into the profile when the ID token has no email and their `sub` matches the ID token's, signed (`application/jwt`) or not
 - RP-initiated logout through the provider's end session endpoint, with the login's ID token as `id_token_hint`
 - Back-channel logout with signed logout tokens, checked for replays, that ends the matching local sessions
-- Token revocation (RFC 7009)
+- Refreshing tokens, and token revocation (RFC 7009)
 - `oidctest`, a fake provider for your tests
 
-It's the Go sibling of [laravel-openid-connect](https://github.com/adrum/laravel-rust-openid-connect) for Laravel for Rust, and uses the same variables.
+It's the Laravel for Go counterpart of [socialiteproviders/openidconnect](https://github.com/SocialiteProviders/OpenIDConnect), with the same settings as variables, and the Go sibling of [laravel-openid-connect](https://github.com/adrum/laravel-rust-openid-connect) for Laravel for Rust.
 
 ## Install
 
@@ -187,6 +187,8 @@ return oidc.RedirectWith(r, "acme", oidc.Options{
 })
 ```
 
+`User` returns `social.ErrDenied` when the user cancels at the provider, `social.ErrInvalidState` for a callback that doesn't match a pending login, `oidc.ErrNoEmail` when `{PROVIDER}_REQUIRE_EMAIL` is set and there's no email address, and a `*social.ProviderError` (HTTP 502) when the provider fails or anything it returns fails a check. `oidc.Discover(ctx, "acme")` returns the provider's discovery document.
+
 ### Stateless logins and PKCE
 
 The login's `state`, PKCE verifier and `nonce` live in the session between the redirect and the callback. To go without some of them:
@@ -214,8 +216,6 @@ acme.IssuerValidator = oidc.IssuerValidatorFunc(func(expected string, claims map
 ```
 
 It checks ID tokens, logout tokens, signed user info and the callback's `iss` parameter. `oidc.EntraIssuerValidator` puts the token's `tid` in place of the `{tenantid}` in an Entra multi-tenant issuer. `oidc.CallbackWith` and `oidc.UserWith` take a validator for one login in `oidc.CallbackOptions`.
-
-`User` returns `social.ErrDenied` when the user cancels at the provider, `social.ErrInvalidState` for a callback that doesn't match a pending login, and a `*social.ProviderError` (HTTP 502) when the provider fails or anything it returns fails a check. `oidc.Discover(ctx, "acme")` returns the provider's discovery document.
 
 ### Social login
 
@@ -262,11 +262,15 @@ route.Get("/goodbye", func(r *web.Request) *web.Response {
 
 `oidc.LogoutWith` takes a `ReturnTo`, a `State` of your own, an explicit `IDTokenHint` (such as an ID token you stored, for a logout outside the login's session) and extra `Params`. A provider without an end session endpoint sends the browser straight to `ReturnTo` with the `state`, or to `/`. Inertia visits get a `409` with `X-Inertia-Location`, so the browser leaves with a full page load.
 
-To revoke a refresh token at the provider, such as when the user logs out:
+To revoke a token at the provider's revocation endpoint (RFC 7009), such as a stored refresh token when the user logs out, so it dies at once instead of waiting out its lifetime:
 
 ```go
-err := oidc.Revoke(r, "acme", user.RefreshToken, "refresh_token")
+if err := oidc.Revoke(r, "acme", user.RefreshToken, "refresh_token"); err != nil {
+	r.Report(err) // best effort: don't block the logout on it
+}
 ```
+
+It returns an error when the provider has no revocation endpoint, can't be reached, or answers with anything but a 2xx. A conforming provider answers 200 even for a token already revoked.
 
 ## Back-channel logout
 
@@ -316,13 +320,18 @@ For routes that use `social.User`, `client.FakeSocial` works as for any provider
 
 ## Compared with socialiteproviders/openidconnect
 
-This package started from a [fork](https://github.com/adrum/socialite-provider-oidc) of the Socialite provider, and keeps its checks:
+This package started from a [fork](https://github.com/adrum/socialite-provider-oidc) of the Socialite provider and has its settings, checks and opt-outs. What remains different:
 
-- Several providers, each named, instead of one `openidconnect` driver.
-- RS*, PS*, ES* and EdDSA, but never `none` or HMAC, and the algorithm comes from the token's header only when the key fits it.
-- `azp`, `at_hash`, `auth_time` with `max_age`, the RFC 9207 `iss` callback parameter, and signed user info are checked too.
-- Back-channel logout is built in: the route, the token checks, replay protection, and the `sid` to session mapping that the fork's README asks you to build with a table.
-- Logout sends the login's ID token as `id_token_hint` without you storing it.
+- Providers are configured from variables, `OIDC_PROVIDERS` and `{PROVIDER}_*`, or `Config` in code, rather than `config/oidc.php`, and each is used by its name rather than an `oidc_` driver. Provider classes are `oidc.Kind`s, and `configDefaults()`, `getScopes()`, `acceptableEmail()` and `mapUserToObject()` overrides are a kind's settings, `ExtraScopes`, `AcceptEmail` and `MapLogin`.
+- HMAC algorithms are never accepted, so `{PROVIDER}_JWT_PUBLIC_KEY` can't be a shared secret: anyone holding it could forge tokens.
+- An ID token must have an `iat`, as OpenID Connect Core requires; the reference checks it only when present.
+- User info never replaces the ID token's own claims (`iss`, `sub`, `aud`, `sid` and so on), only adds to them. `{PROVIDER}_USER_INFO` can also consult it on every login, or never.
+- With no `token_endpoint_auth_methods_supported` in the discovery document, the client uses `client_secret_basic`, the default OpenID Connect Discovery names, where the reference uses `client_secret_post`. A client without a secret authenticates with PKCE alone.
+- Logout with a provider that has no end session endpoint sends the browser straight to the post-logout URI, with the state, instead of failing. `oidc.Revoke` returns an error rather than `false`.
+- Discovery documents and keys are cached in the process rather than the application's cache, and a token signed by a key the cached set lacks fetches the keys again at most once per `Config.KeysRefetchInterval` (30 seconds), so forged tokens can't make every request fetch them. `{PROVIDER}_CACHE_TTL=0` keeps the default hour rather than turning the cache off.
+- `{PROVIDER}_PROXY` is one proxy URL, not a proxy per scheme, and in place of Guzzle options, `ProviderConfig.HTTPClient` replaces the client, its timeouts and proxy included.
+- `Nickname` falls back to `preferred_username` when there's no `nickname` claim.
+- Added: back-channel logout as a route that ends the matching local sessions without a table of your own, the session's ID token sent as `id_token_hint` without you storing it, the RFC 9207 `iss` callback parameter, signed user info, `auth_time` with `max_age`, `crit` and logout token `typ` checks, and `oidctest`.
 
 ## Why not social.SocialProvider alone
 

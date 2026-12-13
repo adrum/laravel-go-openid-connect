@@ -128,16 +128,16 @@ type ProviderConfig struct {
 	// {PROVIDER}_USER_INFO sets it: true for the default, always, or false
 	// for never.
 	UserInfo UserInfoMode
-	// PostLogoutRedirectURI is where the provider sends the browser after
-	// [Logout], unless the logout names another place. A path resolves
-	// against APP_URL, and the URL must be registered with the provider.
-	// {PROVIDER}_POST_LOGOUT_REDIRECT_URI sets it.
-	PostLogoutRedirectURI string
 	// MapLogin changes a login once its claims are verified and mapped,
 	// before [Callback] returns it, such as to take the profile's ID from
 	// another claim. An error refuses the login, as a [*social.ProviderError]
 	// unless it's a [*web.Error].
 	MapLogin func(login *Login) error
+	// PostLogoutRedirectURI is where the provider sends the browser after
+	// [Logout], unless the logout names another place. A path resolves
+	// against APP_URL, and the URL must be registered with the provider.
+	// {PROVIDER}_POST_LOGOUT_REDIRECT_URI sets it.
+	PostLogoutRedirectURI string
 	// SkipJWTVerification leaves out the check of ID tokens' signatures,
 	// for the rare provider that can't serve its keys. Every claim is still
 	// checked, and the token comes straight from the token endpoint over
