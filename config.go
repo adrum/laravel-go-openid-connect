@@ -7,14 +7,15 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.laravel.com/auth/social"
 	"go.laravel.com/config"
 	"go.laravel.com/session"
 )
 
-// DefaultScopes are what every login asks for, which return the standard
-// profile claims.
+// DefaultScopes are what every login asks for unless the provider's Scopes
+// replace them, which return the standard profile claims.
 var DefaultScopes = []string{"openid", "email", "profile"}
 
 // Config is the package's settings. Register reads them from the
@@ -86,9 +87,10 @@ type ProviderConfig struct {
 	// resolves against APP_URL. When empty, it's /auth/{provider}/callback,
 	// as for social login. {PROVIDER}_REDIRECT_URI sets it.
 	RedirectURI string
-	// Scopes are asked for on every login besides openid, email, and
-	// profile, such as roles. {PROVIDER}_SCOPES sets them, separated by
-	// spaces or commas.
+	// Scopes replace openid, email, and profile as what every login asks
+	// for, such as openid profile roles for a provider without the email
+	// scope. openid is always asked for. {PROVIDER}_SCOPES sets them,
+	// separated by whitespace or commas.
 	Scopes []string
 	// SkipUserInfo leaves out the user info endpoint, so the profile holds
 	// only the ID token's claims. {PROVIDER}_USER_INFO=false sets it.
@@ -114,11 +116,20 @@ type ProviderConfig struct {
 	SkipSocialProvider bool
 }
 
-// scopes returns the scopes every login asks for, the defaults first.
+// scopes returns the scopes every login asks for: Scopes, or the defaults,
+// with openid first.
 func (p ProviderConfig) scopes() []string {
-	scopes := slices.Clone(DefaultScopes)
-	for _, scope := range p.Scopes {
-		if scope != "" && !slices.Contains(scopes, scope) {
+	if len(p.Scopes) == 0 {
+		return slices.Clone(DefaultScopes)
+	}
+
+	return addScopes([]string{"openid"}, p.Scopes)
+}
+
+// addScopes appends the scopes in more that scopes lacks.
+func addScopes(scopes, more []string) []string {
+	for _, scope := range more {
+		if scope = strings.TrimSpace(scope); scope != "" && !slices.Contains(scopes, scope) {
 			scopes = append(scopes, scope)
 		}
 	}
@@ -220,7 +231,7 @@ func envPrefix(name string) string {
 	return strings.ReplaceAll(strings.ToUpper(name), "-", "_")
 }
 
-// splitList splits a list separated by commas or spaces.
+// splitList splits a list separated by commas or whitespace.
 func splitList(value string) []string {
-	return strings.FieldsFunc(value, func(c rune) bool { return c == ',' || c == ' ' })
+	return strings.FieldsFunc(value, func(c rune) bool { return c == ',' || unicode.IsSpace(c) })
 }

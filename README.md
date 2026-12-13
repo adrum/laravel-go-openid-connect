@@ -50,7 +50,7 @@ ACME_CLIENT_SECRET=
 | `{PROVIDER}_ISSUER` | the discovery document's `issuer` | Overrides the `iss` claim tokens must have. Set alone, without a base URL, it's the base URL, as before `{PROVIDER}_BASE_URL` existed. |
 | `{PROVIDER}_CLIENT_ID`, `{PROVIDER}_CLIENT_SECRET` | none | Without a client ID, logins fail with `social.ErrNotConfigured`. Without a secret, the client is public and relies on PKCE. |
 | `{PROVIDER}_REDIRECT_URI` | `/auth/{provider}/callback` | A path resolves against `APP_URL` |
-| `{PROVIDER}_SCOPES` | none | Added to `openid`, `email` and `profile`, separated by spaces or commas |
+| `{PROVIDER}_SCOPES` | `openid email profile` | Replaces the defaults, separated by whitespace or commas. `openid` is always sent. |
 | `{PROVIDER}_USER_INFO` | `true` | Merge the user info endpoint's claims into the profile |
 | `{PROVIDER}_POST_LOGOUT_REDIRECT_URI` | none | Where the provider sends users after logout |
 | `{PROVIDER}_TOKEN_AUTH_METHOD` | what the provider advertises, preferring basic | `client_secret_basic` or `client_secret_post` |

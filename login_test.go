@@ -76,7 +76,7 @@ func TestTheRedirectAsksForACodeWithPKCEAndANonce(t *testing.T) {
 	provider := oidctest.New(t)
 	app := newApp(t, provider, func(cfg *oidc.Config) {
 		acme := cfg.Providers["acme"]
-		acme.Scopes = []string{"roles", "openid"}
+		acme.Scopes = []string{"profile", "roles", "openid"}
 		cfg.Providers["acme"] = acme
 	})
 
@@ -85,7 +85,7 @@ func TestTheRedirectAsksForACodeWithPKCEAndANonce(t *testing.T) {
 		"client_id":             "client-id",
 		"redirect_uri":          "http://example.com/auth/acme/callback",
 		"response_type":         "code",
-		"scope":                 "openid email profile roles offline_access",
+		"scope":                 "openid profile roles offline_access",
 		"code_challenge_method": "S256",
 		"max_age":               "300",
 	} {

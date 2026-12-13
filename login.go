@@ -59,8 +59,8 @@ func pendingKey(provider social.Provider) string {
 	return "_oidc.pending." + string(provider)
 }
 
-// Redirect sends the user to the provider to log in, asking for openid,
-// email, profile, and the provider's configured scopes. It keeps the
+// Redirect sends the user to the provider to log in, asking for the
+// provider's scopes: openid, email, and profile unless configured. It keeps the
 // login's state, PKCE verifier, and nonce in the session for [User]. On
 // Inertia visits it responds with HTTP 409 and X-Inertia-Location, so the
 // browser performs a full page visit to the provider.
@@ -109,12 +109,7 @@ func RedirectWith(r *web.Request, provider social.Provider, options Options) *we
 	if err != nil {
 		return web.Fail(issuer.error("the authorization endpoint is invalid: %v", err))
 	}
-	scopes := issuer.config.scopes()
-	for _, scope := range options.Scopes {
-		if !slices.Contains(scopes, scope) {
-			scopes = append(scopes, scope)
-		}
-	}
+	scopes := addScopes(issuer.config.scopes(), options.Scopes)
 	challenge := sha256.Sum256([]byte(login.Verifier))
 
 	// The endpoint may carry parameters of its own, which the login's join.

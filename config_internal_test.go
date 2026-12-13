@@ -19,7 +19,7 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 		"ACME_ID_CLIENT_ID":                "acme-client",
 		"ACME_ID_CLIENT_SECRET":            "acme-secret",
 		"ACME_ID_REDIRECT_URI":             "/login/acme",
-		"ACME_ID_SCOPES":                   "roles, openid groups",
+		"ACME_ID_SCOPES":                   "roles,\topenid groups",
 		"ACME_ID_POST_LOGOUT_REDIRECT_URI": "/goodbye",
 		"ACME_ID_TOKEN_AUTH_METHOD":        "client_secret_post",
 		"OKTA_ISSUER":                      "https://example.okta.com",
@@ -37,8 +37,11 @@ func TestProvidersReadTheirSettingsFromVariablesNamedAfterThem(t *testing.T) {
 		acme.SkipUserInfo || acme.SkipSocialProvider {
 		t.Fatalf("acme-id is %+v", acme)
 	}
-	if got := acme.scopes(); !slices.Equal(got, []string{"openid", "email", "profile", "roles", "groups"}) {
+	if got := acme.scopes(); !slices.Equal(got, []string{"openid", "roles", "groups"}) {
 		t.Fatalf("acme-id's scopes are %v", got)
+	}
+	if got := cfg.Providers["okta"].scopes(); !slices.Equal(got, []string{"openid", "email", "profile"}) {
+		t.Fatalf("okta's scopes are %v", got)
 	}
 	// Before BASE_URL, ISSUER was where discovery began.
 	if okta := cfg.Providers["okta"]; okta.BaseURL != "https://example.okta.com" || okta.Issuer != "" || !okta.SkipUserInfo || !okta.SkipSocialProvider {
