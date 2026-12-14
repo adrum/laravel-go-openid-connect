@@ -71,13 +71,12 @@ func TestAGivenIDTokenHintIsSent(t *testing.T) {
 	}
 }
 
-func TestLogoutWithoutAnEndSessionEndpointReturnsStraightAway(t *testing.T) {
+func TestLogoutFailsWithoutAnEndSessionEndpoint(t *testing.T) {
 	provider := oidctest.New(t)
 	provider.ChangeDiscovery(func(d map[string]any) { delete(d, "end_session_endpoint") })
 	app := newApp(t, provider, nil)
 
-	app.WithoutRedirects().Get("/logout/acme?return_to=/goodbye&state=s1").AssertRedirect("http://example.com/goodbye?state=s1")
-	app.WithoutRedirects().Get("/logout/acme").AssertRedirect("http://example.com/")
+	app.WithoutRedirects().Get("/logout/acme?return_to=/goodbye").AssertStatus(http.StatusBadGateway)
 }
 
 func TestTheLogoutStateIsCheckedOnceWhenTheProviderSendsTheBrowserBack(t *testing.T) {

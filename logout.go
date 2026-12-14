@@ -56,8 +56,8 @@ type LogoutOptions struct {
 //
 // An Inertia visit gets HTTP 409 with X-Inertia-Location, so the browser
 // leaves with a full page load. Logout fails with HTTP 404 for an unknown
-// provider and a [*social.ProviderError] when the provider can't be
-// discovered.
+// provider, and with a [*social.ProviderError] when the provider can't be
+// discovered or has no end session endpoint, such as Google.
 func Logout(r *web.Request, provider social.Provider) *web.Response {
 	return LogoutWith(r, provider, LogoutOptions{})
 }
@@ -89,21 +89,9 @@ func LogoutWith(r *web.Request, provider social.Provider, options LogoutOptions)
 	}
 
 	if metadata.EndSessionEndpoint == "" {
-		if returnTo == "" {
-			return inertia.Location(urls.To(r, "/"))
-		}
-		// The provider can't pass the state back, so it goes straight there.
-		back, err := url.Parse(returnTo)
-		if err != nil {
-			return web.Fail(err)
-		}
-		if state != "" {
-			query := back.Query()
-			query.Set("state", state)
-			back.RawQuery = query.Encode()
-		}
-
-		return inertia.Location(back.String())
+		// As socialiteproviders/openidconnect does, a provider without an end
+		// session endpoint, such as Google, can't log the user out.
+		return web.Fail(issuer.error("it has no end session endpoint, so it can't log the user out"))
 	}
 	end, err := url.Parse(metadata.EndSessionEndpoint)
 	if err != nil {

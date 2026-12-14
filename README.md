@@ -260,7 +260,7 @@ route.Get("/goodbye", func(r *web.Request) *web.Response {
 })
 ```
 
-`oidc.LogoutWith` takes a `ReturnTo`, a `State` of your own, an explicit `IDTokenHint` (such as an ID token you stored, for a logout outside the login's session) and extra `Params`. A provider without an end session endpoint sends the browser straight to `ReturnTo` with the `state`, or to `/`. Inertia visits get a `409` with `X-Inertia-Location`, so the browser leaves with a full page load.
+`oidc.LogoutWith` takes a `ReturnTo`, a `State` of your own, an explicit `IDTokenHint` (such as an ID token you stored, for a logout outside the login's session) and extra `Params`. Logout fails with a `502` for a provider without an end session endpoint, such as Google, as upstream's `logout()` throws: log the user out of your application alone there. Inertia visits get a `409` with `X-Inertia-Location`, so the browser leaves with a full page load.
 
 To revoke a token at the provider's revocation endpoint (RFC 7009), such as a stored refresh token when the user logs out, so it dies at once instead of waiting out its lifetime:
 
@@ -327,7 +327,7 @@ This package started from a [fork](https://github.com/adrum/socialite-provider-o
 - An ID token must have an `iat`, as OpenID Connect Core requires; the reference checks it only when present.
 - User info never replaces the ID token's own claims (`iss`, `sub`, `aud`, `sid` and so on), only adds to them. `{PROVIDER}_USER_INFO` can also consult it on every login, or never.
 - With no `token_endpoint_auth_methods_supported` in the discovery document, the client uses `client_secret_basic`, the default OpenID Connect Discovery names, where the reference uses `client_secret_post`. A client without a secret authenticates with PKCE alone.
-- Logout with a provider that has no end session endpoint sends the browser straight to the post-logout URI, with the state, instead of failing. `oidc.Revoke` returns an error rather than `false`.
+- `oidc.Revoke` returns an error rather than `false`.
 - Discovery documents and keys are cached in the process rather than the application's cache, and a token signed by a key the cached set lacks fetches the keys again at most once per `Config.KeysRefetchInterval` (30 seconds), so forged tokens can't make every request fetch them. `{PROVIDER}_CACHE_TTL=0` keeps the default hour rather than turning the cache off.
 - `{PROVIDER}_PROXY` is one proxy URL, not a proxy per scheme, and in place of Guzzle options, `ProviderConfig.HTTPClient` replaces the client, its timeouts and proxy included.
 - `Nickname` falls back to `preferred_username` when there's no `nickname` claim.
