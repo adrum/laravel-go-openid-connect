@@ -267,7 +267,7 @@ func configFromEnv(env *config.Env) (Config, error) {
 	// dashes and underscores, such as acme-id and acme_id.
 	leeway := env.Value("OIDC_LEEWAY", 0, parseSeconds)
 	named := map[string]string{}
-	for _, name := range splitList(env.String("OIDC_PROVIDERS", "")) {
+	for _, name := range splitList(env.String("OIDC_PROVIDERS")) {
 		if !providerName.MatchString(name) {
 			return cfg, fmt.Errorf("OIDC_PROVIDERS names %q, which isn't a provider name: use letters, digits, dashes, and underscores", name)
 		}
@@ -277,34 +277,34 @@ func configFromEnv(env *config.Env) (Config, error) {
 		}
 		named[prefix] = name
 		cfg.Providers[social.Provider(name)] = ProviderConfig{
-			Provider:              env.String(prefix+"_PROVIDER", ""),
-			Tenant:                env.String(prefix+"_TENANT", ""),
-			ServerURL:             env.String(prefix+"_SERVER_URL", ""),
-			Realm:                 env.String(prefix+"_REALM", ""),
-			Domain:                env.String(prefix+"_DOMAIN", ""),
-			AuthServer:            env.String(prefix+"_AUTH_SERVER", ""),
-			BaseURL:               env.String(prefix+"_BASE_URL", ""),
-			Issuer:                env.String(prefix+"_ISSUER", ""),
-			ClientID:              env.String(prefix+"_CLIENT_ID", ""),
-			ClientSecret:          env.String(prefix+"_CLIENT_SECRET", ""),
-			RedirectURI:           env.String(prefix+"_REDIRECT_URI", ""),
-			Scopes:                splitList(env.String(prefix+"_SCOPES", "")),
+			Provider:              env.String(prefix + "_PROVIDER"),
+			Tenant:                env.String(prefix + "_TENANT"),
+			ServerURL:             env.String(prefix + "_SERVER_URL"),
+			Realm:                 env.String(prefix + "_REALM"),
+			Domain:                env.String(prefix + "_DOMAIN"),
+			AuthServer:            env.String(prefix + "_AUTH_SERVER"),
+			BaseURL:               env.String(prefix + "_BASE_URL"),
+			Issuer:                env.String(prefix + "_ISSUER"),
+			ClientID:              env.String(prefix + "_CLIENT_ID"),
+			ClientSecret:          env.String(prefix + "_CLIENT_SECRET"),
+			RedirectURI:           env.String(prefix + "_REDIRECT_URI"),
+			Scopes:                splitList(env.String(prefix + "_SCOPES")),
 			UserInfo:              env.Value(prefix+"_USER_INFO", UserInfoWithoutEmail, parseUserInfoMode),
 			SkipNonce:             !env.Bool(prefix+"_USE_NONCE", true),
-			EmailClaims:           splitList(env.String(prefix+"_EMAIL_CLAIMS", "")),
-			RequireEmail:          env.Bool(prefix+"_REQUIRE_EMAIL", false),
-			PostLogoutRedirectURI: env.String(prefix+"_POST_LOGOUT_REDIRECT_URI", ""),
-			TokenAuthMethod:       env.String(prefix+"_TOKEN_AUTH_METHOD", ""),
+			EmailClaims:           splitList(env.String(prefix + "_EMAIL_CLAIMS")),
+			RequireEmail:          env.Bool(prefix + "_REQUIRE_EMAIL"),
+			PostLogoutRedirectURI: env.String(prefix + "_POST_LOGOUT_REDIRECT_URI"),
+			TokenAuthMethod:       env.String(prefix + "_TOKEN_AUTH_METHOD"),
 			SkipJWTVerification:   !env.Bool(prefix+"_VERIFY_JWT", true),
-			JWTAlgorithm:          splitList(env.String(prefix+"_JWT_ALGORITHM", "")),
-			JWTPublicKey:          env.String(prefix+"_JWT_PUBLIC_KEY", env.String(prefix+"_PUBLIC_KEY", "")),
+			JWTAlgorithm:          splitList(env.String(prefix + "_JWT_ALGORITHM")),
+			JWTPublicKey:          env.String(prefix+"_JWT_PUBLIC_KEY", env.String(prefix+"_PUBLIC_KEY")),
 			SkipSocialProvider:    !env.Bool(prefix+"_SOCIAL_PROVIDER", true),
 			LogoutTokenReplayTTL:  env.Value(prefix+"_LOGOUT_TOKEN_REPLAY_TTL", 0, parseReplayTTL),
 			ClockSkew:             env.Value(prefix+"_CLOCK_SKEW", leeway, parseSeconds),
 			CacheTTL:              env.Value(prefix+"_CACHE_TTL", 0, parseSeconds),
 			HTTPTimeout:           env.Value(prefix+"_HTTP_TIMEOUT", 0, parseSeconds),
 			HTTPConnectTimeout:    env.Value(prefix+"_HTTP_CONNECT_TIMEOUT", 0, parseSeconds),
-			Proxy:                 env.String(prefix+"_PROXY", ""),
+			Proxy:                 env.String(prefix + "_PROXY"),
 		}
 	}
 
